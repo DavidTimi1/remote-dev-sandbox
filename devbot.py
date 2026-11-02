@@ -30,6 +30,8 @@ TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 ALLOWED_USER_ID = int(os.environ.get("ALLOWED_USER_ID", "0"))
 WEB_APP_URL = os.environ.get("WEB_APP_URL", "")
 
+LOG_FILE = os.path.expanduser("~/bot.log")
+TOKEN_FILE = os.path.expanduser("~/.devbot_token")
 DEFAULT_REPO = os.environ.get(
     "DEVBOT_DEFAULT_REPO",
     os.path.expanduser("~/codes/catch-up") if os.path.isdir(os.path.expanduser("~/codes/catch-up")) else os.path.dirname(os.path.abspath(__file__))
@@ -354,6 +356,8 @@ async def get_git_diff_numstat(repo_path: str, base_sha: str = "HEAD~1") -> dict
             parts = line.strip().split("\t")
             if len(parts) >= 3:
                 added_str, deleted_str, path = parts[0], parts[1], parts[2]
+                if "__pycache__" in path or path.endswith(".pyc") or path.startswith(".git"):
+                    continue
                 added = int(added_str) if added_str.isdigit() else 0
                 deleted = int(deleted_str) if deleted_str.isdigit() else 0
                 total_added += added
@@ -689,7 +693,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     cur = get_session()
     msg = (
-        "⚡ **Remote-Dev Pocket IDE Agent Active**\n\n"
+        "⚡ **RemoteAI IDE Agent Active**\n\n"
         f"🎯 Active Session: `{active_session_name}`\n"
         f"📁 Repo: `{cur['repo']}`\n"
         f"🧠 Model: `{cur['model']}`\n\n"

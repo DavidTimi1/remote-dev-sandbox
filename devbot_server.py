@@ -192,10 +192,14 @@ async def view_logs(action: str = Query("tail"), auth: dict = Depends(require_au
     return {"action": action, "logs": log_str}
 
 # ----------------- Static Web App Serving -----------------
-WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+FRONTEND_DIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend", "dist")
+LEGACY_WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+WEB_DIR = FRONTEND_DIST if os.path.isdir(FRONTEND_DIST) else LEGACY_WEB_DIR
 os.makedirs(WEB_DIR, exist_ok=True)
 
 @app.get("/")
+@app.get("/desktop")
+@app.get("/mobile")
 async def serve_index():
     index_path = os.path.join(WEB_DIR, "index.html")
     if os.path.exists(index_path):
