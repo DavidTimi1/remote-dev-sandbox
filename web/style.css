@@ -374,6 +374,11 @@ body {
   color: var(--text-secondary);
 }
 
+.empty-files-placeholder.hidden,
+.hidden {
+  display: none !important;
+}
+
 .placeholder-icon {
   font-size: 2.5rem;
   margin-bottom: 10px;

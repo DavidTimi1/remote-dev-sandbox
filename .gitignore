@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.devbot_token
+frontend/node_modules/
+frontend/dist/

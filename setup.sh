@@ -53,11 +53,21 @@ if [ -z "$DEVBOT_AUTH_TOKEN" ]; then
     echo "You can set export DEVBOT_AUTH_TOKEN=\"$RANDOM_SECRET\" in your ~/.bashrc"
 fi
 
+echo "=== [6/6] Building RemoteAI IDE Frontend (React + Vite + Tailwind v4) ==="
+if [ -d "$DIR/frontend" ]; then
+    if command -v pnpm >/dev/null 2>&1; then
+        (cd "$DIR/frontend" && pnpm install && pnpm run build)
+    else
+        (cd "$DIR/frontend" && npm install && npm run build)
+    fi
+    echo " Frontend build generated at frontend/dist."
+fi
+
 echo ""
 echo "=============================================================================="
 echo " Setup Complete!"
 echo "=============================================================================="
-echo "To run the Web API Server & Mobile Pocket IDE:"
+echo "To run the Web API Server & RemoteAI IDE (Mobile & Desktop):"
 echo "   $DIR/.venv/bin/python devbot_server.py"
 echo ""
 echo "To run the Telegram DevBot daemon:"

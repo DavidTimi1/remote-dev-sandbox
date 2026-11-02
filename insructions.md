@@ -19,3 +19,16 @@ so you can now see that it is wuite multifaceted:
 - telegrma chatting... regular
 - the telegram site that is expected for mobile that we already have
 - the exepected full dev environment 
+
+
+EDIT 
+I beleive we will be doing a migration to make use of reatc + vite + tailindss for the frontend
+also i think it is worht kniowugn tht the pocket ide is not sismilar to the full antigravity-like ide.
+- corrections ot the pocket ide: when 2 files are open it really shouldnt show the no files are open stuff
+- migh mi=uch rather prefer that the large screen ide is a lot different from the pocket ide. if possible a different app (page) entirely that really looks exactly like the natigravity ide
+the pocket ide can keep its original looks and styling 
+- so it will not be called pocket ide but actually remoteai IDE
+
+- we also need proper code highlightiing, i mean disply colors using an existing well known pakage that does this will be preferred
+
+- properly formatting the terminal too wil be great
