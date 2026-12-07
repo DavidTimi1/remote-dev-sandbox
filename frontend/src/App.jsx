@@ -1,32 +1,41 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import PocketIDE from './components/PocketIDE';
 import AntigravityIDE from './components/AntigravityIDE';
-import { apiCall, getAuthToken, setAuthToken } from './api';
-import { X, RotateCcw, Shield, Layers, Settings, FileText } from 'lucide-react';
+import QuickModal from './components/vscode/primitives/QuickModal';
+import { apiCall, buildWsUrl, getAuthToken, setAuthToken } from './api';
+import { clearFileCache } from './utils/fileCache';
 
 export default function App() {
+  // Parse deep-link parameters (?session=...&file=...&tab=...&view=...)
+  const initialParams = useRef(new URLSearchParams(window.location.search));
+  const [deepLinkFile, setDeepLinkFile] = useState(() => initialParams.current.get('file') || '');
+  const [deepLinkTab, setDeepLinkTab] = useState(() => initialParams.current.get('tab') || '');
+
   // View mode: 'mobile' | 'desktop'
   const [viewMode, setViewMode] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    const viewParam = params.get('view');
-    if (viewParam) return viewParam;
+    const viewParam = initialParams.current.get('view');
+    if (viewParam === 'desktop' || viewParam === 'mobile') return viewParam;
 
     const pathname = window.location.pathname;
     if (pathname.includes('/desktop') || window.location.hash === '#desktop') return 'desktop';
     if (pathname.includes('/mobile') || window.location.hash === '#mobile') return 'mobile';
 
-    const saved = localStorage.getItem('remoteai_view_mode');
-    if (saved) return saved;
+    // Inside Telegram Mini App on narrow screens default to mobile
+    if (window.Telegram?.WebApp?.initData && window.innerWidth < 900) return 'mobile';
 
-    // Auto-detect based on screen width
+    const saved = localStorage.getItem('remoteai_view_mode');
+    if (saved === 'desktop' || saved === 'mobile') return saved;
+
     return window.innerWidth >= 900 ? 'desktop' : 'mobile';
   });
 
   const [sessionData, setSessionData] = useState(null);
   const [fileTree, setFileTree] = useState([]);
   const [authenticated, setAuthenticated] = useState(true);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [wsLastEvent, setWsLastEvent] = useState(null);
 
-  // Modals
+  // Modals (VS Code QuickModal aesthetic)
   const [modalDiffOpen, setModalDiffOpen] = useState(false);
   const [diffData, setDiffData] = useState(null);
   const [modalLogsOpen, setModalLogsOpen] = useState(false);
@@ -34,11 +43,27 @@ export default function App() {
   const [modalSessionsOpen, setModalSessionsOpen] = useState(false);
   const [sessionsData, setSessionsData] = useState(null);
   const [modalModelOpen, setModalModelOpen] = useState(false);
+  const [modalUsageOpen, setModalUsageOpen] = useState(false);
+  const [usageData, setUsageData] = useState(null);
   const [modalAuthOpen, setModalAuthOpen] = useState(false);
   const [authTokenInput, setAuthTokenInput] = useState('');
 
+  // Initialize Telegram Mini App WebApp SDK lifecycle
   useEffect(() => {
-    // Handle resizing / device shifts
+    const tg = window.Telegram?.WebApp;
+    if (!tg) return;
+    try {
+      tg.ready();
+      tg.expand();
+      tg.setHeaderColor?.('#181818');
+      tg.setBackgroundColor?.('#181818');
+    } catch {
+      // ignore outside TMA
+    }
+  }, []);
+
+  // Responsive fallback when user has no explicit saved preference
+  useEffect(() => {
     const handleResize = () => {
       const params = new URLSearchParams(window.location.search);
       if (!params.get('view') && !localStorage.getItem('remoteai_view_mode')) {
@@ -49,47 +74,116 @@ export default function App() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  // Sync URL path while preserving query params
   useEffect(() => {
     localStorage.setItem('remoteai_view_mode', viewMode);
-    // Sync browser URL / history without full reload
+    const search = window.location.search || '';
     if (viewMode === 'desktop' && !window.location.pathname.includes('/desktop')) {
-      window.history.replaceState(null, '', '/desktop');
+      window.history.replaceState(null, '', `/desktop${search}`);
     } else if (viewMode === 'mobile' && window.location.pathname.includes('/desktop')) {
-      window.history.replaceState(null, '', '/');
+      window.history.replaceState(null, '', `/${search}`);
     }
   }, [viewMode]);
 
-  useEffect(() => {
-    initAppData();
-  }, []);
-
-  async function initAppData() {
-    const authStatus = await apiCall('/api/auth/status');
-    if (authStatus.authenticated === false && !window.Telegram?.WebApp?.initData && !getAuthToken()) {
-      setAuthenticated(false);
-      setModalAuthOpen(true);
-      return;
-    }
-
-    setAuthenticated(true);
-    await refreshStatus();
-    await refreshFiles();
-  }
-
-  async function refreshStatus() {
+  const refreshStatus = useCallback(async () => {
     const data = await apiCall('/api/status');
     if (data && !data.error) {
       setSessionData(data);
     }
-  }
+  }, []);
 
-  async function refreshFiles() {
+  const refreshFiles = useCallback(async () => {
     const data = await apiCall('/api/files/tree');
     if (data && data.files) {
       setFileTree(data.files);
     }
-  }
+  }, []);
 
+  // Boot & hydrate deep-link session (?session=...)
+  useEffect(() => {
+    async function boot() {
+      const authStatus = await apiCall('/api/auth/status');
+      if (
+        authStatus.authenticated === false &&
+        !window.Telegram?.WebApp?.initData &&
+        !getAuthToken()
+      ) {
+        setAuthenticated(false);
+        setModalAuthOpen(true);
+        return;
+      }
+
+      setAuthenticated(true);
+      const targetSession = initialParams.current.get('session');
+      if (targetSession) {
+        await apiCall('/api/sessions/switch', 'POST', { name: targetSession });
+      }
+      await refreshStatus();
+      await refreshFiles();
+    }
+    boot();
+  }, [refreshStatus, refreshFiles]);
+
+  // Live WebSocket EventBus (/ws/events) for cross-surface sync (Telegram <-> Web)
+  useEffect(() => {
+    if (!authenticated) return;
+    let ws;
+    let reconnectTimer;
+    let cancelled = false;
+
+    function connect() {
+      if (cancelled) return;
+      try {
+        ws = new WebSocket(buildWsUrl('/ws/events'));
+      } catch {
+        return;
+      }
+
+      ws.onopen = () => setWsConnected(true);
+      ws.onmessage = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.data);
+          setWsLastEvent(parsed);
+          if (
+            parsed.type === 'session_switched' ||
+            parsed.type === 'session_updated'
+          ) {
+            clearFileCache();
+            refreshStatus();
+            refreshFiles();
+          } else if (
+            parsed.type === 'files_changed' ||
+            parsed.type === 'agent_completed'
+          ) {
+            refreshStatus();
+            refreshFiles();
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      };
+      ws.onclose = () => {
+        setWsConnected(false);
+        if (!cancelled) {
+          reconnectTimer = setTimeout(connect, 4000);
+        }
+      };
+      ws.onerror = () => setWsConnected(false);
+    }
+
+    connect();
+    return () => {
+      cancelled = true;
+      clearTimeout(reconnectTimer);
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
+    };
+  }, [authenticated, refreshStatus, refreshFiles]);
+
+  // Modal Handlers
   async function handleOpenDiff() {
     setModalDiffOpen(true);
     setDiffData(null);
@@ -98,14 +192,13 @@ export default function App() {
   }
 
   async function handleTriggerRevert() {
-    if (!confirm("Are you sure you want to rollback the last commit? (git reset --hard HEAD~1)")) {
-      return;
-    }
+    if (!confirm('Rollback the last commit? (git reset --hard HEAD~1)')) return;
+    window.Telegram?.WebApp?.HapticFeedback?.impactOccurred?.('medium');
     const res = await apiCall('/api/revert', 'POST');
     if (res.error || res.status === 'error') {
       alert(`Revert failed: ${res.error || res.output}`);
     } else {
-      alert(`Rollback complete! Reverted commit ${res.reverted_sha || ''}.`);
+      clearFileCache();
       setModalDiffOpen(false);
       await refreshStatus();
       await refreshFiles();
@@ -126,8 +219,16 @@ export default function App() {
     setSessionsData(data);
   }
 
+  async function handleOpenUsage() {
+    setModalUsageOpen(true);
+    setUsageData(null);
+    const data = await apiCall('/api/usage?limit=15');
+    setUsageData(data);
+  }
+
   async function handleSwitchSession(name) {
     await apiCall('/api/sessions/switch', 'POST', { name });
+    clearFileCache();
     setModalSessionsOpen(false);
     await refreshStatus();
     await refreshFiles();
@@ -144,6 +245,7 @@ export default function App() {
     if (res.error) {
       alert(`Error creating session: ${res.error}`);
     } else {
+      clearFileCache();
       setModalSessionsOpen(false);
       await refreshStatus();
       await refreshFiles();
@@ -152,7 +254,11 @@ export default function App() {
 
   async function handleSaveModel(model) {
     await apiCall('/api/sessions/model', 'POST', { model });
-    setModalModelOpen(false);
+    await refreshStatus();
+  }
+
+  async function handleSaveHarness(harness) {
+    await apiCall('/api/sessions/harness', 'POST', { harness });
     await refreshStatus();
   }
 
@@ -173,202 +279,370 @@ export default function App() {
     }
   }
 
+  const sharedProps = {
+    sessionData,
+    fileTree,
+    initialFile: deepLinkFile,
+    initialTab: deepLinkTab,
+    wsConnected,
+    wsLastEvent,
+    onClearDeepLink: () => {
+      setDeepLinkFile('');
+      setDeepLinkTab('');
+    },
+    onRefreshFiles: refreshFiles,
+    onSwitchView: setViewMode,
+    onOpenDiff: handleOpenDiff,
+    onTriggerRevert: handleTriggerRevert,
+    onOpenLogs: handleOpenLogs,
+    onOpenSessions: handleOpenSessions,
+    onOpenModelConfig: () => setModalModelOpen(true),
+    onOpenUsage: handleOpenUsage,
+    apiCall,
+  };
+
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#090d16] text-[#e6edf3]">
-      
-      {/* Active Interface Render */}
+    <div className="h-screen w-screen overflow-hidden bg-[var(--vscode-bg-chrome)] text-[var(--vscode-fg)]">
       {viewMode === 'desktop' ? (
-        <AntigravityIDE 
-          sessionData={sessionData}
-          fileTree={fileTree}
-          onRefreshFiles={refreshFiles}
-          onSwitchView={setViewMode}
-          onOpenDiff={handleOpenDiff}
-          onTriggerRevert={handleTriggerRevert}
-          onOpenLogs={handleOpenLogs}
-          onOpenSessions={handleOpenSessions}
-          onOpenModelConfig={() => setModalModelOpen(true)}
-          apiCall={apiCall}
-        />
+        <AntigravityIDE {...sharedProps} />
       ) : (
-        <PocketIDE 
-          sessionData={sessionData}
-          fileTree={fileTree}
-          onRefreshFiles={refreshFiles}
-          onSwitchView={setViewMode}
-          onOpenDiff={handleOpenDiff}
-          onTriggerRevert={handleTriggerRevert}
-          onOpenLogs={handleOpenLogs}
-          onOpenSessions={handleOpenSessions}
-          onOpenModelConfig={() => setModalModelOpen(true)}
-          apiCall={apiCall}
-        />
+        <PocketIDE {...sharedProps} />
       )}
 
       {/* MODAL: Git Diff & Rollback */}
-      {modalDiffOpen && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in">
-          <div className="w-full max-w-2xl bg-[#0d121f] border border-white/15 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="p-3.5 bg-[#151d2f] border-b border-white/10 flex items-center justify-between text-sm font-semibold">
-              <span className="flex items-center gap-2">🌿 Git Changes & Rollback</span>
-              <button onClick={() => setModalDiffOpen(false)} className="text-gray-400 hover:text-white">
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="p-3 bg-[#111827] text-xs font-mono border-b border-white/10 flex justify-between">
-              <span>Files: {diffData?.files?.length || 0}</span>
-              <span className="text-emerald-400">+{diffData?.total_added || 0} / <span className="text-rose-400">-{diffData?.total_deleted || 0}</span></span>
-            </div>
-
-            <div className="flex-1 overflow-auto p-3 font-mono text-xs bg-[#05080f] text-gray-300">
-              <pre>{diffData?.patch || 'Loading or working tree is clean.'}</pre>
-            </div>
-
-            <div className="p-3 bg-[#151d2f] border-t border-white/10 flex justify-between">
-              <button 
-                onClick={handleTriggerRevert}
-                className="bg-rose-600/20 text-rose-300 hover:bg-rose-600/30 border border-rose-500/40 text-xs px-3.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5"
-              >
-                <RotateCcw size={14} /> Rollback (git reset)
-              </button>
-              <button 
-                onClick={() => setModalDiffOpen(false)}
-                className="bg-white/10 hover:bg-white/20 text-xs px-3.5 py-1.5 rounded-lg"
-              >
-                Close
-              </button>
-            </div>
-          </div>
+      <QuickModal
+        open={modalDiffOpen}
+        onClose={() => setModalDiffOpen(false)}
+        title="Git Changes & Rollback"
+        icon="codicon-diff"
+        widthClass="max-w-[760px]"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={handleTriggerRevert}
+              className="h-[26px] px-3 rounded-[2px] bg-[#5a1d1d] hover:bg-[#702424] border border-[#be1100] text-white text-[12px] flex items-center gap-1.5 cursor-pointer"
+            >
+              <i className="codicon codicon-discard text-[13px]" />
+              Rollback (HEAD~1)
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalDiffOpen(false)}
+              className="h-[26px] px-3 rounded-[2px] bg-[#313131] hover:bg-[#3c3c3c] text-[var(--vscode-fg)] text-[12px] cursor-pointer"
+            >
+              Close
+            </button>
+          </>
+        }
+      >
+        <div className="px-3 py-1.5 bg-[var(--vscode-bg-chrome)] border-b border-[var(--vscode-border)] text-[12px] font-mono flex justify-between">
+          <span>Files: {diffData?.files?.length || 0}</span>
+          <span>
+            <span className="text-[var(--vscode-git-added)]">+{diffData?.total_added || 0}</span>{' '}
+            /{' '}
+            <span className="text-[var(--vscode-git-deleted)]">-{diffData?.total_deleted || 0}</span>
+          </span>
         </div>
-      )}
+        <div className="p-3 font-mono text-[12px] bg-[var(--vscode-bg-editor)] overflow-auto max-h-[52vh]">
+          <pre className="m-0 whitespace-pre">
+            {diffData?.patch || 'Working tree clean. No active diff.'}
+          </pre>
+        </div>
+      </QuickModal>
 
       {/* MODAL: Logs */}
-      {modalLogsOpen && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="w-full max-w-xl bg-[#0d121f] border border-white/15 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="p-3.5 bg-[#151d2f] border-b border-white/10 flex items-center justify-between text-sm font-semibold">
-              <span>📋 Audit & Error Logs</span>
-              <button onClick={() => setModalLogsOpen(false)} className="text-gray-400 hover:text-white">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="flex-1 overflow-auto p-3 font-mono text-xs bg-[#05080f] text-gray-300">
-              <pre>{logsContent}</pre>
-            </div>
-            <div className="p-3 bg-[#151d2f] border-t border-white/10 flex gap-2 justify-end">
-              <button onClick={() => handleOpenLogs('tail')} className="bg-white/10 hover:bg-white/20 text-xs px-3 py-1.5 rounded-lg">Tail Recent</button>
-              <button onClick={() => handleOpenLogs('all')} className="bg-white/10 hover:bg-white/20 text-xs px-3 py-1.5 rounded-lg">View All</button>
-              <button onClick={async () => { await apiCall('/api/logs?action=clear'); handleOpenLogs('tail'); }} className="bg-rose-600/20 text-rose-300 hover:bg-rose-600/30 text-xs px-3 py-1.5 rounded-lg">Clear Logs</button>
-            </div>
+      <QuickModal
+        open={modalLogsOpen}
+        onClose={() => setModalLogsOpen(false)}
+        title="Audit & Error Logs"
+        icon="codicon-output"
+        widthClass="max-w-[680px]"
+        footer={
+          <div className="w-full flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => handleOpenLogs('tail')}
+              className="h-[26px] px-2.5 rounded-[2px] bg-[#313131] hover:bg-[#3c3c3c] text-[12px] cursor-pointer"
+            >
+              Tail Recent
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenLogs('all')}
+              className="h-[26px] px-2.5 rounded-[2px] bg-[#313131] hover:bg-[#3c3c3c] text-[12px] cursor-pointer"
+            >
+              View All
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await apiCall('/api/logs?action=clear');
+                handleOpenLogs('tail');
+              }}
+              className="h-[26px] px-2.5 rounded-[2px] bg-[#5a1d1d] hover:bg-[#702424] text-white text-[12px] cursor-pointer"
+            >
+              Clear Logs
+            </button>
           </div>
+        }
+      >
+        <div className="p-3 font-mono text-[12px] bg-[var(--vscode-bg-editor)] max-h-[52vh] overflow-auto">
+          <pre className="m-0 whitespace-pre-wrap break-words">{logsContent}</pre>
         </div>
-      )}
+      </QuickModal>
+
+      {/* MODAL: On-Demand Usage & Prompt History */}
+      <QuickModal
+        open={modalUsageOpen}
+        onClose={() => setModalUsageOpen(false)}
+        title="Prompt Usage & Run History"
+        icon="codicon-graph"
+        widthClass="max-w-[640px]"
+      >
+        <div className="p-3 space-y-3">
+          {!usageData ? (
+            <div className="text-[12px] text-[var(--vscode-fg-muted)]">Loading usage ledger...</div>
+          ) : (
+            <>
+              <div className="grid grid-cols-3 gap-2 text-[12px]">
+                <div className="p-2.5 bg-[var(--vscode-bg-chrome)] border border-[var(--vscode-border)] rounded-[4px]">
+                  <div className="text-[11px] text-[var(--vscode-fg-muted)]">Runs (24h)</div>
+                  <div className="text-[16px] font-semibold text-white mt-0.5">
+                    {usageData.runs_24h || 0}
+                  </div>
+                </div>
+                <div className="p-2.5 bg-[var(--vscode-bg-chrome)] border border-[var(--vscode-border)] rounded-[4px]">
+                  <div className="text-[11px] text-[var(--vscode-fg-muted)]">Total Time</div>
+                  <div className="text-[16px] font-semibold text-white mt-0.5">
+                    {((usageData.total_duration_ms || 0) / 1000).toFixed(1)}s
+                  </div>
+                </div>
+                <div className="p-2.5 bg-[var(--vscode-bg-chrome)] border border-[var(--vscode-border)] rounded-[4px]">
+                  <div className="text-[11px] text-[var(--vscode-fg-muted)]">Reported Tokens</div>
+                  <div className="text-[14px] font-mono text-white mt-1">
+                    {usageData.total_input_tokens != null
+                      ? `${usageData.total_input_tokens.toLocaleString()} / ${(usageData.total_output_tokens || 0).toLocaleString()}`
+                      : 'N/A'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] uppercase tracking-[0.04em] text-[var(--vscode-fg-muted)]">
+                  Recent Prompts
+                </div>
+                {(usageData.recent_runs || []).map((run) => (
+                  <div
+                    key={run.id}
+                    className="p-2 bg-[var(--vscode-bg-chrome)] border border-[var(--vscode-border)] rounded-[4px] text-[12px] space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-white truncate">{run.prompt}</span>
+                      <span className="font-mono text-[11px] text-[var(--vscode-fg-muted)] flex-shrink-0">
+                        {((run.duration_ms || 0) / 1000).toFixed(1)}s
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px] font-mono text-[var(--vscode-fg-muted)]">
+                      <span>{run.model?.split('/').pop()}</span>
+                      <span>{run.harness}</span>
+                      <span className="text-[var(--vscode-git-added)]">+{run.total_added}</span>
+                      <span className="text-[var(--vscode-git-deleted)]">-{run.total_deleted}</span>
+                      {run.input_tokens != null && (
+                        <span>
+                          {run.input_tokens.toLocaleString()}→{(run.output_tokens || 0).toLocaleString()} tok
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {(!usageData.recent_runs || usageData.recent_runs.length === 0) && (
+                  <div className="text-[12px] text-[var(--vscode-fg-muted)] py-4 text-center">
+                    No prompt runs recorded yet.
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </QuickModal>
 
       {/* MODAL: Sessions Manager */}
-      {modalSessionsOpen && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="w-full max-w-md bg-[#0d121f] border border-white/15 rounded-2xl shadow-2xl overflow-hidden p-4">
-            <div className="flex items-center justify-between mb-3 text-sm font-semibold">
-              <span>🔀 Sessions Manager</span>
-              <button onClick={() => setModalSessionsOpen(false)} className="text-gray-400 hover:text-white">
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="space-y-2 mb-4 text-xs font-mono">
-              {sessionsData?.sessions && Object.entries(sessionsData.sessions).map(([name, info]) => (
-                <div key={name} className={`p-2.5 rounded-lg border flex items-center justify-between ${
-                  name === sessionsData.active ? 'bg-blue-600/15 border-blue-500/40 text-blue-300' : 'bg-[#151d2f] border-white/10 text-gray-300'
-                }`}>
-                  <div>
-                    <div className="font-bold">{name} {name === sessionsData.active ? '(Active)' : ''}</div>
-                    <div className="text-[10px] text-gray-500 truncate max-w-xs">{info.repo}</div>
+      <QuickModal
+        open={modalSessionsOpen}
+        onClose={() => setModalSessionsOpen(false)}
+        title="Workspaces & Sessions"
+        icon="codicon-remote-explorer"
+        widthClass="max-w-[460px]"
+      >
+        <div className="p-3 space-y-3">
+          <div className="space-y-1.5 font-mono text-[12px]">
+            {sessionsData?.sessions &&
+              Object.entries(sessionsData.sessions).map(([name, info]) => {
+                const isActive = name === sessionsData.active;
+                return (
+                  <div
+                    key={name}
+                    className={`p-2 rounded-[4px] border flex items-center justify-between gap-2 ${
+                      isActive
+                        ? 'bg-[var(--vscode-bg-selection)] border-[var(--vscode-accent)] text-white'
+                        : 'bg-[var(--vscode-bg-chrome)] border-[var(--vscode-border)] text-[var(--vscode-fg)]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold">
+                        {name} {isActive ? '(Active)' : ''}
+                      </div>
+                      <div className="text-[11px] text-[var(--vscode-fg-muted)] truncate">
+                        {info.repo}
+                      </div>
+                    </div>
+                    {!isActive && (
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchSession(name)}
+                        className="h-[24px] px-2.5 rounded-[2px] bg-[var(--vscode-accent)] hover:bg-[var(--vscode-accent-hover)] text-white text-[11px] cursor-pointer flex-shrink-0"
+                      >
+                        Switch
+                      </button>
+                    )}
                   </div>
-                  {name !== sessionsData.active && (
-                    <button 
-                      onClick={() => handleSwitchSession(name)}
-                      className="bg-blue-600 hover:bg-blue-500 text-white px-2 py-1 rounded text-[11px]"
-                    >
-                      Switch
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
+          </div>
+
+          <div className="border-t border-[var(--vscode-border)] pt-3">
+            <div className="text-[11px] uppercase tracking-[0.04em] text-[var(--vscode-fg-muted)] mb-2">
+              New Session
             </div>
-
-            <hr className="border-white/10 my-3" />
-
-            <h4 className="text-xs font-semibold mb-2">Create New Session</h4>
-            <form onSubmit={handleCreateSession} className="space-y-2 text-xs">
-              <input name="name" placeholder="Session Name (e.g. backend)" required className="w-full bg-[#151d2f] border border-white/10 rounded-lg p-2 text-white outline-none focus:border-blue-500" />
-              <input name="repo" placeholder="Repo Path (e.g. ~/codes/my-repo)" required className="w-full bg-[#151d2f] border border-white/10 rounded-lg p-2 text-white outline-none focus:border-blue-500" />
-              <button type="submit" className="w-full bg-blue-600 hover:bg-blue-500 text-white font-medium p-2 rounded-lg">Create Session</button>
+            <form onSubmit={handleCreateSession} className="space-y-2">
+              <input
+                name="name"
+                placeholder="Session name (e.g. backend)"
+                required
+                className="w-full h-[28px] px-2 bg-[var(--vscode-bg-input)] border border-[var(--vscode-border-input)] focus:border-[var(--vscode-focus-border)] rounded-[2px] text-[12px] text-white outline-none"
+              />
+              <input
+                name="repo"
+                placeholder="Repository path (e.g. ~/codes/my-repo)"
+                required
+                className="w-full h-[28px] px-2 bg-[var(--vscode-bg-input)] border border-[var(--vscode-border-input)] focus:border-[var(--vscode-focus-border)] rounded-[2px] text-[12px] text-white outline-none font-mono"
+              />
+              <button
+                type="submit"
+                className="w-full h-[28px] bg-[var(--vscode-accent)] hover:bg-[var(--vscode-accent-hover)] text-white text-[12px] font-medium rounded-[2px] cursor-pointer"
+              >
+                Create Session
+              </button>
             </form>
           </div>
         </div>
-      )}
+      </QuickModal>
 
-      {/* MODAL: Model Configuration */}
-      {modalModelOpen && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="w-full max-w-sm bg-[#0d121f] border border-white/15 rounded-2xl shadow-2xl p-4 text-xs">
-            <div className="flex items-center justify-between mb-3 text-sm font-semibold">
-              <span>🧠 Gemini Model Selection</span>
-              <button onClick={() => setModalModelOpen(false)} className="text-gray-400 hover:text-white">
-                <X size={18} />
-              </button>
+      {/* MODAL: Model & Harness Configuration */}
+      <QuickModal
+        open={modalModelOpen}
+        onClose={() => setModalModelOpen(false)}
+        title="AI Model & Harness Settings"
+        icon="codicon-sparkle"
+        widthClass="max-w-[440px]"
+      >
+        <div className="p-3 space-y-4 text-[12px]">
+          <div className="space-y-1.5">
+            <div className="text-[11px] uppercase tracking-[0.04em] text-[var(--vscode-fg-muted)]">
+              Vertex AI Model
             </div>
-            <p className="text-gray-400 mb-3">Select the Vertex AI model used by Aider for code edits:</p>
-            <div className="space-y-2">
-              <button 
-                onClick={() => handleSaveModel('vertex_ai/gemini-2.5-flash')}
-                className="w-full text-left p-3 rounded-xl border border-white/10 hover:border-blue-500 bg-[#151d2f] hover:bg-white/10 transition"
-              >
-                <div className="font-semibold text-white">Gemini 2.5 Flash</div>
-                <div className="text-gray-400 text-[11px]">Fastest response times, efficient for daily coding and refactoring.</div>
-              </button>
+            {[
+              {
+                id: 'vertex_ai/gemini-2.5-flash',
+                label: 'Gemini 2.5 Flash',
+                desc: 'Fast response times for daily coding, fixes, and refactoring.',
+              },
+              {
+                id: 'vertex_ai/gemini-2.5-pro',
+                label: 'Gemini 2.5 Pro',
+                desc: 'Deep reasoning for complex multi-file architecture work.',
+              },
+            ].map((m) => {
+              const active = sessionData?.model === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleSaveModel(m.id)}
+                  className={`w-full text-left p-2.5 rounded-[4px] border cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[var(--vscode-bg-selection)] border-[var(--vscode-accent)] text-white'
+                      : 'bg-[var(--vscode-bg-chrome)] border-[var(--vscode-border)] hover:bg-[var(--vscode-bg-hover)]'
+                  }`}
+                >
+                  <div className="font-semibold text-white">{m.label}</div>
+                  <div className="text-[11px] text-[var(--vscode-fg-muted)] mt-0.5">{m.desc}</div>
+                </button>
+              );
+            })}
+          </div>
 
-              <button 
-                onClick={() => handleSaveModel('vertex_ai/gemini-2.5-pro')}
-                className="w-full text-left p-3 rounded-xl border border-white/10 hover:border-blue-500 bg-[#151d2f] hover:bg-white/10 transition"
-              >
-                <div className="font-semibold text-white">Gemini 2.5 Pro</div>
-                <div className="text-gray-400 text-[11px]">Deep reasoning for complex multi-file architectural refactoring.</div>
-              </button>
+          <div className="space-y-1.5 border-t border-[var(--vscode-border)] pt-3">
+            <div className="text-[11px] uppercase tracking-[0.04em] text-[var(--vscode-fg-muted)]">
+              Agent Harness
             </div>
+            {[
+              { id: 'aider', label: 'Aider (Default)', desc: 'Git-native pair editor with tree-sitter repo map.' },
+              { id: 'claude-code', label: 'Claude Code CLI', desc: 'Autonomous CLI agent (requires `claude` installed).' },
+              { id: 'gemini-cli', label: 'Gemini CLI', desc: 'Google Gemini CLI agent (requires `gemini` installed).' },
+            ].map((h) => {
+              const active = (sessionData?.harness || 'aider') === h.id;
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  onClick={() => handleSaveHarness(h.id)}
+                  className={`w-full text-left p-2 rounded-[4px] border cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[var(--vscode-bg-selection)] border-[var(--vscode-accent)] text-white'
+                      : 'bg-[var(--vscode-bg-chrome)] border-[var(--vscode-border)] hover:bg-[var(--vscode-bg-hover)]'
+                  }`}
+                >
+                  <div className="font-semibold text-white">{h.label}</div>
+                  <div className="text-[11px] text-[var(--vscode-fg-muted)]">{h.desc}</div>
+                </button>
+              );
+            })}
           </div>
         </div>
-      )}
+      </QuickModal>
 
       {/* MODAL: Auth Sign-In */}
-      {modalAuthOpen && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="w-full max-w-sm bg-[#0d121f] border border-blue-500/40 rounded-2xl shadow-2xl p-5 text-xs">
-            <div className="flex items-center gap-2 mb-2 font-bold text-sm text-blue-400">
-              <Shield size={18} />
-              <span>RemoteAI IDE Sign-In</span>
-            </div>
-            <p className="text-gray-400 mb-4 leading-relaxed">
-              Enter your secure <code>DEVBOT_AUTH_TOKEN</code> to authenticate with the remote VPS daemon:
-            </p>
-            <form onSubmit={handleAuthLogin} className="space-y-3">
-              <input 
-                type="password"
-                value={authTokenInput}
-                onChange={e => setAuthTokenInput(e.target.value)}
-                placeholder="Enter auth token..." 
-                required
-                className="w-full bg-[#151d2f] border border-white/15 rounded-lg p-2.5 text-white outline-none focus:border-blue-500 font-mono text-xs" 
-              />
-              <button type="submit" className="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold p-2.5 rounded-lg transition shadow-lg shadow-blue-600/30">
-                Authenticate & Connect
-              </button>
-            </form>
-          </div>
+      <QuickModal
+        open={modalAuthOpen}
+        onClose={() => {}}
+        title="RemoteAI IDE Sign-In"
+        icon="codicon-shield"
+        widthClass="max-w-[380px]"
+      >
+        <div className="p-4 space-y-3 text-[12px]">
+          <p className="text-[var(--vscode-fg-subtle)] m-0 leading-relaxed">
+            Enter your <code>DEVBOT_AUTH_TOKEN</code> to authenticate with the remote VPS server:
+          </p>
+          <form onSubmit={handleAuthLogin} className="space-y-2.5">
+            <input
+              type="password"
+              value={authTokenInput}
+              onChange={(e) => setAuthTokenInput(e.target.value)}
+              placeholder="DEVBOT_AUTH_TOKEN"
+              required
+              className="w-full h-[30px] px-2.5 bg-[var(--vscode-bg-input)] border border-[var(--vscode-border-input)] focus:border-[var(--vscode-focus-border)] rounded-[2px] text-white font-mono outline-none"
+            />
+            <button
+              type="submit"
+              className="w-full h-[30px] bg-[var(--vscode-accent)] hover:bg-[var(--vscode-accent-hover)] text-white font-medium rounded-[2px] cursor-pointer"
+            >
+              Authenticate
+            </button>
+          </form>
         </div>
-      )}
-
+      </QuickModal>
     </div>
   );
 }
