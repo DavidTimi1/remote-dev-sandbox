@@ -19,9 +19,9 @@ else
   python3 -m unittest discover -s tests -v
 fi
 
-echo "🧹 [pre-commit] 3/3 Running frontend linter (if frontend files staged)..."
+echo "🧹 [pre-commit] 3/3 Running frontend typecheck & linter (if frontend files staged)..."
 if echo "$STAGED_FILES" | grep -q '^frontend/'; then
-  (cd frontend && pnpm run lint)
+  (cd frontend && pnpm run typecheck && pnpm run lint)
 fi
 
 echo "✅ [pre-commit] All checks passed!"
