@@ -478,3 +478,4 @@ async def repo_lock(repo_path: str):
             fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
         finally:
             fd.close()
+

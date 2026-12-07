@@ -308,3 +308,4 @@ def format_usage_report(usage_data: dict, mode: str = "brief") -> str:
             f"   `{model_short}` • `{dur:.1f}s` • `+{r.get('total_added', 0)}/-{r.get('total_deleted', 0)}`{tok_part}"
         )
     return "\n".join(lines)
+

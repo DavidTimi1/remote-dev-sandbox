@@ -171,3 +171,4 @@ class AiderHarness(AgentHarness):
                 duration_seconds=time.monotonic() - start,
                 harness_name=self.name,
             )
+

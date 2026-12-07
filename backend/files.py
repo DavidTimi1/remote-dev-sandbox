@@ -291,3 +291,4 @@ async def search_repo_files(
                 continue
 
     return [{"path": p, "matches": m} for p, m in sorted(grouped.items())]
+

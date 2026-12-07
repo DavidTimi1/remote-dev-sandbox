@@ -41,3 +41,4 @@ class AgentHarness(ABC):
     ) -> HarnessResult:
         """Execute a prompt against repo_path and return a normalized HarnessResult."""
         raise NotImplementedError
+
