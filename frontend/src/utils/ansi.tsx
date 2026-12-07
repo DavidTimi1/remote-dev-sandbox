@@ -1,13 +1,18 @@
-// Lightweight ANSI terminal escape sequence parser
+import React from 'react';
 
-export function renderAnsiText(text) {
+interface AnsiSegment {
+  text: string;
+  colorClass: string;
+}
+
+export function renderAnsiText(text: string): React.ReactNode {
   if (!text) return '';
 
-  // Standard ANSI color codes mapping
-  const ansiRegex = /\u001b\[([0-9;]+)m([^\u001b]*)/g;
-  let result = [];
+  const ESC = String.fromCharCode(27);
+  const ansiRegex = new RegExp(`${ESC}\\[([0-9;]+)m([^${ESC}]*)`, 'g');
+  const result: AnsiSegment[] = [];
   let lastIndex = 0;
-  let match;
+  let match: RegExpExecArray | null;
 
   while ((match = ansiRegex.exec(text)) !== null) {
     if (match.index > lastIndex) {
@@ -46,3 +51,4 @@ export function renderAnsiText(text) {
     </span>
   ));
 }
+

@@ -1,6 +1,5 @@
 import Prism from 'prismjs';
 
-// Import essential language components for Prism
 import 'prismjs/components/prism-javascript';
 import 'prismjs/components/prism-jsx';
 import 'prismjs/components/prism-typescript';
@@ -10,9 +9,9 @@ import 'prismjs/components/prism-json';
 import 'prismjs/components/prism-markdown';
 import 'prismjs/components/prism-css';
 
-export function getLanguageFromPath(filePath) {
+export function getLanguageFromPath(filePath?: string | null): string {
   if (!filePath) return 'javascript';
-  const ext = filePath.split('.').pop().toLowerCase();
+  const ext = filePath.split('.').pop()?.toLowerCase();
   switch (ext) {
     case 'py':
       return 'python';
@@ -40,7 +39,7 @@ export function getLanguageFromPath(filePath) {
   }
 }
 
-export function highlightCode(code, filePath) {
+export function highlightCode(code: string, filePath?: string | null): string {
   if (!code) return '';
   const lang = getLanguageFromPath(filePath);
   const grammar = Prism.languages[lang] || Prism.languages.javascript;
@@ -51,3 +50,4 @@ export function highlightCode(code, filePath) {
     return code;
   }
 }
+

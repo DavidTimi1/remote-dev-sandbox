@@ -1,20 +1,32 @@
-/**
- * Client-side ETag file cache to avoid re-downloading unchanged files
- * (especially valuable on mobile cellular connections).
- */
 import { getAuthHeaders, API_BASE } from '../api';
 
-const cache = new Map(); // key: `${session}::${path}` -> { etag, content, size }
+interface CachedFileEntry {
+  etag: string;
+  content: string;
+  size: number;
+}
 
-export function clearFileCache() {
+export interface FileReadResult {
+  path?: string;
+  content?: string;
+  size?: number;
+  etag?: string;
+  cached?: boolean;
+  error?: string;
+  status?: number;
+}
+
+const cache = new Map<string, CachedFileEntry>();
+
+export function clearFileCache(): void {
   cache.clear();
 }
 
-export function invalidateFileCache(session, path) {
+export function invalidateFileCache(session: string | undefined, path: string): void {
   cache.delete(`${session || 'default'}::${path}`);
 }
 
-export async function readFileCached(path, session = 'default') {
+export async function readFileCached(path: string, session = 'default'): Promise<FileReadResult> {
   const key = `${session}::${path}`;
   const entry = cache.get(key);
   const headers = getAuthHeaders();
@@ -23,10 +35,10 @@ export async function readFileCached(path, session = 'default') {
   }
 
   try {
-    const res = await fetch(
-      `${API_BASE}/api/files/read?path=${encodeURIComponent(path)}`,
-      { method: 'GET', headers }
-    );
+    const res = await fetch(`${API_BASE}/api/files/read?path=${encodeURIComponent(path)}`, {
+      method: 'GET',
+      headers,
+    });
 
     if (res.status === 304 && entry) {
       return {
@@ -53,7 +65,7 @@ export async function readFileCached(path, session = 'default') {
     }
     return { ...data, cached: false };
   } catch (err) {
-    return { error: err.message, status: 500 };
+    return { error: err instanceof Error ? err.message : String(err), status: 500 };
   }
 }
 
