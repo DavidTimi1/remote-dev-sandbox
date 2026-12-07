@@ -10,7 +10,7 @@ export function renderAnsiText(text: string): React.ReactNode {
 
   const ESC = String.fromCharCode(27);
   const ansiRegex = new RegExp(`${ESC}\\[([0-9;]+)m([^${ESC}]*)`, 'g');
-  const result: AnsiSegment[] = [];
+  const result: AnsiSegment[] = []; 
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -51,4 +51,3 @@ export function renderAnsiText(text: string): React.ReactNode {
     </span>
   ));
 }
-
