@@ -1,0 +1,21 @@
+#!/usr/bin/env sh
+# ==============================================================================
+# Husky Commit-Msg Hook — Enforces 1-Line Conventional Commits
+# Format: <type>(<optional-scope>): <short imperative subject>
+# Example: feat(vscode): add CommandPalette shortcut
+# ==============================================================================
+COMMIT_MSG_FILE="$1"
+FIRST_LINE=$(head -n 1 "$COMMIT_MSG_FILE")
+
+PATTERN='^(feat|fix|refactor|style|chore|docs|test|build|ci)(\([a-z0-9_-]+\))?: .{3,72}$'
+
+if ! echo "$FIRST_LINE" | grep -Eq "$PATTERN"; then
+  echo "❌ Invalid commit message format:"
+  echo "   \"$FIRST_LINE\""
+  echo ""
+  echo "   Expected: <type>(<scope>): <imperative subject> (3-72 chars)"
+  echo "   Types:    feat | fix | refactor | style | chore | docs | test | build | ci"
+  echo "   Example:  feat(api): add ETag caching to file read endpoint"
+  exit 1
+fi
+
