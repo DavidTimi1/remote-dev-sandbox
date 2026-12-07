@@ -1,24 +1,35 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
-  FileCode, Terminal as TerminalIcon, Bot, Folder, RefreshCw, 
-  RotateCcw, MoreVertical, X, Check, Edit3, Eye, Play, Sparkles, Send, Shield
-} from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { highlightCode } from '../utils/syntax';
 import { renderAnsiText } from '../utils/ansi';
+import { readFileCached, invalidateFileCache } from '../utils/fileCache';
+import { getFileIconMeta, getGitStatusColor } from '../utils/treeBuilder';
 
-export default function PocketIDE({ 
-  sessionData, 
-  fileTree, 
-  onRefreshFiles, 
+/**
+ * Mobile / Telegram Mini App PocketIDE.
+ * Preserves thumb-friendly mobile layout (off-canvas drawer, dual-buffer code viewer,
+ * floating bottom dock) while unifying on VS Code Dark Modern tokens, ETag file caching,
+ * Telegram BackButton + HapticFeedback, safe-area insets, and deep-link file routing.
+ */
+export default function PocketIDE({
+  sessionData,
+  fileTree,
+  initialFile,
+  initialTab,
+  onRefreshFiles,
   onSwitchView,
   onOpenDiff,
   onTriggerRevert,
   onOpenLogs,
   onOpenSessions,
   onOpenModelConfig,
-  apiCall
+  onOpenUsage,
+  apiCall,
 }) {
-  const [activeTab, setActiveTab] = useState('files'); // 'files' | 'agent' | 'terminal'
+  const [activeTab, setActiveTab] = useState(
+    initialTab === 'agent' || initialTab === 'terminal' ? initialTab : 'files'
+  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -26,7 +37,7 @@ export default function PocketIDE({
   // Dual Buffer Engine
   const [buffers, setBuffers] = useState({
     A: { path: null, content: '', originalContent: '', isEditing: false },
-    B: { path: null, content: '', originalContent: '', isEditing: false }
+    B: { path: null, content: '', originalContent: '', isEditing: false },
   });
   const [lastActiveBuffer, setLastActiveBuffer] = useState('A');
 
@@ -34,8 +45,8 @@ export default function PocketIDE({
   const [chatMessages, setChatMessages] = useState([
     {
       sender: 'bot',
-      text: '⚡ RemoteAI Agent ready. Send me an instruction to analyze or edit your workspace repository.'
-    }
+      text: 'RemoteAI Agent ready. Send an instruction to inspect or edit your repository.',
+    },
   ]);
   const [agentInput, setAgentInput] = useState('');
   const [agentLoading, setAgentLoading] = useState(false);
@@ -43,10 +54,32 @@ export default function PocketIDE({
 
   // Terminal State
   const [terminalLines, setTerminalLines] = useState([
-    { text: '⚡ DevBot Interactive Shell Ready (`/sh <cmd>`)', type: 'system' }
+    { text: 'Remote shell ready. Tap a quick command or type below.', type: 'system' },
   ]);
   const [terminalInput, setTerminalInput] = useState('');
   const terminalBottomRef = useRef(null);
+
+  const activeSession = sessionData?.active_session || 'default';
+
+  // Wire Telegram Mini App BackButton to close drawers/menus cleanly
+  useEffect(() => {
+    const backBtn = window.Telegram?.WebApp?.BackButton;
+    if (!backBtn) return;
+    if (sidebarOpen || optionsOpen) {
+      backBtn.show();
+      const handler = () => {
+        setSidebarOpen(false);
+        setOptionsOpen(false);
+      };
+      backBtn.onClick(handler);
+      return () => {
+        backBtn.offClick(handler);
+        backBtn.hide();
+      };
+    } else {
+      backBtn.hide();
+    }
+  }, [sidebarOpen, optionsOpen]);
 
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -56,40 +89,56 @@ export default function PocketIDE({
     terminalBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [terminalLines]);
 
-  // Open file into dual buffer
-  async function openFile(filePath) {
-    const data = await apiCall(`/api/files/read?path=${encodeURIComponent(filePath)}`);
-    if (data.error) {
-      alert(`Error reading file: ${data.error}`);
-      return;
-    }
-
-    let targetSlot = 'A';
-    if (!buffers.A.path) {
-      targetSlot = 'A';
-    } else if (!buffers.B.path) {
-      targetSlot = 'B';
-    } else {
-      targetSlot = lastActiveBuffer;
-    }
-
-    setBuffers(prev => ({
-      ...prev,
-      [targetSlot]: {
-        path: filePath,
-        content: data.content,
-        originalContent: data.content,
-        isEditing: false
+  // Open file into dual buffer using ETag-cached reader
+  const openFile = useCallback(
+    async (filePath) => {
+      const data = await readFileCached(filePath, activeSession);
+      if (data.error) {
+        alert(`Error reading file: ${data.error}`);
+        return;
       }
-    }));
-    setLastActiveBuffer(targetSlot);
-    setSidebarOpen(false);
-    setActiveTab('files');
-  }
+
+      setBuffers((prev) => {
+        let targetSlot = 'A';
+        if (prev.A.path === filePath) targetSlot = 'A';
+        else if (prev.B.path === filePath) targetSlot = 'B';
+        else if (!prev.A.path) targetSlot = 'A';
+        else if (!prev.B.path) targetSlot = 'B';
+        else targetSlot = lastActiveBuffer;
+
+        setLastActiveBuffer(targetSlot);
+        return {
+          ...prev,
+          [targetSlot]: {
+            path: filePath,
+            content: data.content,
+            originalContent: data.content,
+            isEditing: false,
+          },
+        };
+      });
+
+      window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.();
+      setSidebarOpen(false);
+      setActiveTab('files');
+    },
+    [activeSession, lastActiveBuffer]
+  );
+
+  // Hydrate deep-link ?file=... from Telegram inline buttons
+  useEffect(() => {
+    if (initialFile) {
+      openFile(initialFile);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFile]);
 
   function closeBuffer(slot) {
-    setBuffers(prev => {
-      const updated = { ...prev, [slot]: { path: null, content: '', originalContent: '', isEditing: false } };
+    setBuffers((prev) => {
+      const updated = {
+        ...prev,
+        [slot]: { path: null, content: '', originalContent: '', isEditing: false },
+      };
       if (slot === 'A' && updated.B.path) setLastActiveBuffer('B');
       if (slot === 'B' && updated.A.path) setLastActiveBuffer('A');
       return updated;
@@ -97,118 +146,143 @@ export default function PocketIDE({
   }
 
   function toggleEdit(slot) {
-    setBuffers(prev => ({
+    setBuffers((prev) => ({
       ...prev,
-      [slot]: { ...prev[slot], isEditing: !prev[slot].isEditing }
+      [slot]: { ...prev[slot], isEditing: !prev[slot].isEditing },
     }));
   }
 
   async function saveBuffer(slot) {
     const buf = buffers[slot];
     if (!buf.path) return;
-    const res = await apiCall('/api/files/save', 'POST', { path: buf.path, content: buf.content });
+    const res = await apiCall('/api/files/save', 'POST', {
+      path: buf.path,
+      content: buf.content,
+    });
     if (res.error) {
       alert(`Failed to save: ${res.error}`);
     } else {
-      setBuffers(prev => ({
+      invalidateFileCache(activeSession, buf.path);
+      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
+      setBuffers((prev) => ({
         ...prev,
-        [slot]: { ...prev[slot], originalContent: buf.content, isEditing: false }
+        [slot]: { ...prev[slot], originalContent: buf.content, isEditing: false },
       }));
       onRefreshFiles?.();
     }
   }
 
-  // AI Agent Prompt
   async function handleSendAgent(e) {
     e?.preventDefault();
     const prompt = agentInput.trim();
     if (!prompt || agentLoading) return;
 
-    setChatMessages(prev => [...prev, { sender: 'user', text: prompt }]);
+    setChatMessages((prev) => [...prev, { sender: 'user', text: prompt }]);
     setAgentInput('');
     setAgentLoading(true);
+    window.Telegram?.WebApp?.HapticFeedback?.impactOccurred?.('light');
 
-    const res = await apiCall('/api/aider', 'POST', { prompt });
+    const res = await apiCall('/api/aider', 'POST', { prompt, surface: 'mobile' });
     setAgentLoading(false);
 
-    if (res.error) {
-      setChatMessages(prev => [...prev, { sender: 'bot', text: `❌ Error: ${res.error}` }]);
+    if (res.error || res.status === 'error') {
+      setChatMessages((prev) => [
+        ...prev,
+        { sender: 'bot', text: res.output || `Error: ${res.error}` },
+      ]);
     } else {
-      const output = res.antigravity_msg || res.output || 'Execution completed.';
-      setChatMessages(prev => [...prev, { sender: 'bot', text: output }]);
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          sender: 'bot',
+          text: res.antigravity_msg || res.output || 'Execution completed.',
+          diffInfo: res.diff_info || null,
+        },
+      ]);
+      (res.diff_info?.files || []).forEach((f) =>
+        invalidateFileCache(activeSession, f.file)
+      );
       onRefreshFiles?.();
     }
   }
 
-  // Shell Command Execution
   async function handleRunCommand(cmdString) {
     const cmd = (cmdString || terminalInput).trim();
     if (!cmd) return;
 
-    setTerminalLines(prev => [...prev, { text: `$ ${cmd}`, type: 'cmd' }]);
+    setTerminalLines((prev) => [...prev, { text: `$ ${cmd}`, type: 'cmd' }]);
     setTerminalInput('');
 
     const res = await apiCall('/api/sh', 'POST', { cmd });
     if (res.error) {
-      setTerminalLines(prev => [...prev, { text: `Error: ${res.error}`, type: 'error' }]);
+      setTerminalLines((prev) => [...prev, { text: `Error: ${res.error}`, type: 'error' }]);
     } else {
-      setTerminalLines(prev => [
+      setTerminalLines((prev) => [
         ...prev,
-        { text: res.output || 'Done.', type: res.code === 0 ? 'output' : 'error' }
+        { text: res.output || 'Done.', type: res.code === 0 ? 'output' : 'error' },
       ]);
     }
   }
 
   const openCount = (buffers.A.path ? 1 : 0) + (buffers.B.path ? 1 : 0);
-  const filteredFiles = fileTree.filter(f => f.path.toLowerCase().includes(searchQuery.toLowerCase()));
+  const filteredFiles = fileTree.filter((f) =>
+    f.path.toLowerCase().includes(searchQuery.toLowerCase())
+  );
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#090d16] text-[#f3f4f6] overflow-hidden select-none">
-      
+    <div
+      className="flex flex-col h-screen w-screen bg-[var(--vscode-bg-chrome)] text-[var(--vscode-fg)] overflow-hidden select-none"
+      style={{
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)',
+      }}
+    >
       {/* Top Header */}
-      <header className="h-14 bg-[#111827]/90 backdrop-blur-md border-b border-white/10 px-3 flex items-center justify-between z-30 flex-shrink-0">
-        <div className="flex items-center gap-2">
-          <button 
+      <header className="h-[46px] bg-[var(--vscode-bg-chrome)] border-b border-[var(--vscode-border)] px-3 flex items-center justify-between z-30 flex-shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
             onClick={() => setSidebarOpen(true)}
-            className="p-1.5 rounded-lg text-gray-300 hover:text-white hover:bg-white/10 transition-colors"
-            title="Open Files"
+            className="w-[32px] h-[32px] rounded-[4px] flex items-center justify-center text-[var(--vscode-fg)] hover:bg-[var(--vscode-bg-hover)] cursor-pointer"
+            title="Explorer"
           >
-            <Folder size={20} />
+            <i className="codicon codicon-files text-[18px]" />
           </button>
-          <span className="font-bold text-base bg-gradient-to-r from-blue-400 via-indigo-300 to-purple-400 bg-clip-text text-transparent">
-            ⚡ RemoteAI IDE
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-1.5 bg-blue-500/15 border border-blue-500/30 rounded-full px-2.5 py-0.5 text-xs text-blue-300 font-mono">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
-            <span>{sessionData?.active_session || 'default'}</span>
-          </div>
+          <span className="font-semibold text-[14px] text-white truncate">RemoteAI</span>
+          <button
+            type="button"
+            onClick={onOpenSessions}
+            className="flex items-center gap-1 bg-[#252526] border border-[var(--vscode-border-input)] rounded-[4px] px-2 py-0.5 text-[11px] font-mono text-[var(--vscode-fg)] truncate max-w-[120px] cursor-pointer"
+          >
+            <span className="w-[6px] h-[6px] rounded-full bg-[var(--vscode-success)] flex-shrink-0" />
+            <span className="truncate">{activeSession}</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-1">
-          <button 
+          <button
+            type="button"
             onClick={onTriggerRevert}
-            className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/20 transition-colors"
-            title="Quick Rollback"
+            className="w-[32px] h-[32px] rounded-[4px] flex items-center justify-center text-[var(--vscode-error)] hover:bg-[var(--vscode-bg-hover)] cursor-pointer"
+            title="Rollback Last Commit"
           >
-            <RotateCcw size={17} />
+            <i className="codicon codicon-discard text-[16px]" />
           </button>
-          
-          <button 
+          <button
+            type="button"
             onClick={() => onSwitchView('desktop')}
-            className="p-1.5 rounded-lg text-blue-400 hover:bg-blue-500/20 transition-colors text-xs font-semibold flex items-center gap-1"
-            title="Switch to Full Antigravity Desktop View"
+            className="h-[30px] px-2 rounded-[4px] flex items-center gap-1 text-[12px] text-[var(--vscode-fg)] hover:bg-[var(--vscode-bg-hover)] cursor-pointer"
+            title="Switch to Desktop VS Code View"
           >
-            🖥️ <span className="hidden sm:inline">Desktop</span>
+            <i className="codicon codicon-device-desktop text-[15px] text-[var(--vscode-accent)]" />
+            <span className="hidden sm:inline">Desktop</span>
           </button>
-
-          <button 
-            onClick={() => setOptionsOpen(prev => !prev)}
-            className="p-1.5 rounded-lg text-gray-300 hover:bg-white/10 transition-colors"
+          <button
+            type="button"
+            onClick={() => setOptionsOpen((prev) => !prev)}
+            className="w-[32px] h-[32px] rounded-[4px] flex items-center justify-center text-[var(--vscode-fg)] hover:bg-[var(--vscode-bg-hover)] cursor-pointer"
           >
-            <MoreVertical size={18} />
+            <i className="codicon codicon-ellipsis text-[16px]" />
           </button>
         </div>
       </header>
@@ -216,377 +290,336 @@ export default function PocketIDE({
       {/* Options Dropdown */}
       {optionsOpen && (
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOptionsOpen(false)}></div>
-          <div className="absolute top-14 right-3 w-56 bg-[#182234] border border-white/15 rounded-xl shadow-2xl z-50 overflow-hidden py-1.5 animate-in fade-in zoom-in-95 duration-150">
-            <button 
-              onClick={() => { setOptionsOpen(false); onOpenDiff?.(); }}
-              className="w-full text-left px-3.5 py-2 text-sm text-gray-200 hover:bg-white/10 flex items-center gap-2.5"
-            >
-              🌿 View Git Diff
-            </button>
-            <button 
-              onClick={() => { setOptionsOpen(false); onTriggerRevert?.(); }}
-              className="w-full text-left px-3.5 py-2 text-sm text-rose-300 hover:bg-rose-500/20 flex items-center gap-2.5"
-            >
-              ↩️ Rollback Last Change
-            </button>
-            <button 
-              onClick={() => { setOptionsOpen(false); onOpenLogs?.(); }}
-              className="w-full text-left px-3.5 py-2 text-sm text-gray-200 hover:bg-white/10 flex items-center gap-2.5"
-            >
-              📋 View Audit & Error Logs
-            </button>
-            <button 
-              onClick={() => { setOptionsOpen(false); onOpenSessions?.(); }}
-              className="w-full text-left px-3.5 py-2 text-sm text-gray-200 hover:bg-white/10 flex items-center gap-2.5"
-            >
-              🔀 Sessions Manager
-            </button>
-            <button 
-              onClick={() => { setOptionsOpen(false); onOpenModelConfig?.(); }}
-              className="w-full text-left px-3.5 py-2 text-sm text-gray-200 hover:bg-white/10 flex items-center gap-2.5"
-            >
-              🧠 Gemini Model Settings
-            </button>
-            <button 
-              onClick={() => { setOptionsOpen(false); onRefreshFiles?.(); }}
-              className="w-full text-left px-3.5 py-2 text-sm text-gray-200 hover:bg-white/10 flex items-center gap-2.5"
-            >
-              🔄 Refresh File Tree
-            </button>
-            <button 
-              onClick={() => { setOptionsOpen(false); onSwitchView('desktop'); }}
-              className="w-full text-left px-3.5 py-2 text-sm text-indigo-300 hover:bg-indigo-500/20 flex items-center gap-2.5 border-t border-white/10"
-            >
-              🖥️ Open Full Antigravity IDE
-            </button>
+          <div className="fixed inset-0 z-40" onClick={() => setOptionsOpen(false)} />
+          <div className="absolute top-[48px] right-2.5 w-[220px] bg-[var(--vscode-bg-elevated)] border border-[var(--vscode-border-widget)] rounded-[6px] shadow-2xl z-50 py-1 text-[13px]">
+            {[
+              { icon: 'codicon-diff', label: 'View Git Diff', action: onOpenDiff },
+              { icon: 'codicon-graph', label: 'Usage & Prompt History', action: onOpenUsage },
+              { icon: 'codicon-output', label: 'Audit & Error Logs', action: () => onOpenLogs?.('tail') },
+              { icon: 'codicon-remote-explorer', label: 'Sessions Manager', action: onOpenSessions },
+              { icon: 'codicon-sparkle', label: 'Model & Harness', action: onOpenModelConfig },
+              { icon: 'codicon-refresh', label: 'Refresh File Tree', action: onRefreshFiles },
+              { icon: 'codicon-device-desktop', label: 'Open Desktop IDE', action: () => onSwitchView('desktop') },
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => {
+                  setOptionsOpen(false);
+                  item.action?.();
+                }}
+                className="w-full text-left px-3 py-2 hover:bg-[var(--vscode-bg-selection)] hover:text-white flex items-center gap-2.5 cursor-pointer"
+              >
+                <i className={`codicon ${item.icon} text-[14px]`} />
+                <span>{item.label}</span>
+              </button>
+            ))}
           </div>
         </>
       )}
 
-      {/* Off-Canvas Sidebar Drawer */}
+      {/* Off-Canvas File Explorer Drawer */}
       {sidebarOpen && (
         <>
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40" onClick={() => setSidebarOpen(false)}></div>
-          <aside className="fixed top-0 left-0 bottom-0 w-[82vw] max-w-xs bg-[#0d121f] border-r border-white/10 z-50 flex flex-col shadow-2xl">
-            <div className="p-3.5 border-b border-white/10 flex items-center justify-between">
-              <div>
-                <h3 className="font-semibold text-sm">📁 Workspace Explorer</h3>
-                <p className="text-[11px] font-mono text-gray-400 truncate max-w-[200px]">{sessionData?.repo || '~/codes'}</p>
+          <div
+            className="fixed inset-0 bg-black/60 z-40"
+            onClick={() => setSidebarOpen(false)}
+          />
+          <aside className="fixed top-0 left-0 bottom-0 w-[84vw] max-w-[320px] bg-[var(--vscode-bg-chrome)] border-r border-[var(--vscode-border)] z-50 flex flex-col shadow-2xl">
+            <div className="h-[44px] px-3 border-b border-[var(--vscode-border)] flex items-center justify-between">
+              <div className="min-w-0">
+                <div className="text-[11px] uppercase tracking-[0.04em] font-semibold text-white">
+                  Explorer
+                </div>
+                <div className="text-[11px] font-mono text-[var(--vscode-fg-muted)] truncate">
+                  {sessionData?.repo || '~/codes'}
+                </div>
               </div>
-              <button onClick={() => setSidebarOpen(false)} className="text-gray-400 hover:text-white p-1">
-                <X size={18} />
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                className="w-[28px] h-[28px] flex items-center justify-center text-[var(--vscode-fg-muted)] hover:text-white cursor-pointer"
+              >
+                <i className="codicon codicon-close text-[16px]" />
               </button>
             </div>
 
-            <div className="p-2.5 border-b border-white/10">
-              <input 
-                type="text" 
+            <div className="p-2 border-b border-[var(--vscode-border)]">
+              <input
+                type="text"
                 value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search files..."
-                className="w-full bg-[#151d2f] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none focus:border-blue-500"
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter files..."
+                className="w-full h-[30px] px-2.5 bg-[var(--vscode-bg-input)] border border-[var(--vscode-border-input)] focus:border-[var(--vscode-focus-border)] rounded-[4px] text-[12px] text-white outline-none"
               />
             </div>
 
-            <div className="flex-1 overflow-y-auto p-1 font-mono text-xs">
-              {filteredFiles.map(file => (
-                <div 
-                  key={file.path}
-                  onClick={() => openFile(file.path)}
-                  className="px-3 py-2 rounded hover:bg-white/10 cursor-pointer flex items-center gap-2 text-gray-300 hover:text-white truncate"
-                >
-                  <FileCode size={14} className="text-blue-400 flex-shrink-0" />
-                  <span className="truncate">{file.path}</span>
-                </div>
-              ))}
+            <div className="flex-1 overflow-y-auto py-1 font-mono text-[12px]">
+              {filteredFiles.map((file) => {
+                const iconMeta = getFileIconMeta(file.name);
+                return (
+                  <div
+                    key={file.path}
+                    onClick={() => openFile(file.path)}
+                    className="h-[32px] px-3 hover:bg-[var(--vscode-bg-hover)] cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <i
+                        className={`codicon ${iconMeta.icon} text-[14px] flex-shrink-0`}
+                        style={{ color: iconMeta.color }}
+                      />
+                      <span
+                        className="truncate"
+                        style={{ color: getGitStatusColor(file.git_status) }}
+                      >
+                        {file.path}
+                      </span>
+                    </div>
+                    {file.git_status && (
+                      <span
+                        className="text-[11px] font-semibold flex-shrink-0"
+                        style={{ color: getGitStatusColor(file.git_status) }}
+                      >
+                        {file.git_status}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
               {filteredFiles.length === 0 && (
-                <div className="text-center text-gray-500 py-8 text-xs">No files matching query</div>
+                <div className="text-center text-[var(--vscode-fg-muted)] py-8 text-[12px]">
+                  No matching files
+                </div>
               )}
             </div>
           </aside>
         </>
       )}
 
-      {/* Main Content Area */}
-      <main className="flex-1 relative overflow-hidden pb-16">
-        
-        {/* VIEW 1: FILES (Dual Flex Buffer Mode) */}
+      {/* Main Content */}
+      <main className="flex-1 relative overflow-hidden pb-[66px]">
+        {/* VIEW 1: DUAL BUFFER FILES */}
         {activeTab === 'files' && (
           <div className="h-full flex flex-col p-2 gap-2">
-            
             <div className="flex items-center justify-between px-1">
-              <button 
+              <button
+                type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="inline-flex items-center gap-1.5 bg-[#151d2f] border border-white/10 text-xs px-3 py-1.5 rounded-full hover:bg-white/10 transition"
+                className="inline-flex items-center gap-1.5 bg-[#252526] border border-[var(--vscode-border-input)] text-[12px] px-3 py-1 rounded-[4px] text-[var(--vscode-fg-active)] cursor-pointer"
               >
-                <Folder size={14} className="text-blue-400" />
-                <span>Select File</span>
+                <i className="codicon codicon-folder-opened text-[13px] text-[var(--vscode-accent)]" />
+                <span>Open File</span>
               </button>
-              <span className="text-[11px] font-mono text-gray-400">
-                {openCount} / 2 Files Open
+              <span className="text-[11px] font-mono text-[var(--vscode-fg-muted)]">
+                {openCount} / 2 Open
               </span>
             </div>
 
-            {/* Zero Files Empty State Placeholder - ONLY shown when openCount === 0 */}
-            {openCount === 0 && (
-              <div className="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-2xl p-6 text-center text-gray-400">
-                <div className="text-4xl mb-3 opacity-60">📂</div>
-                <h3 className="font-semibold text-gray-200 text-sm mb-1">No Files Open</h3>
-                <p className="text-xs text-gray-500 max-w-xs mb-4">
-                  Tap <strong>Select File</strong> from the workspace explorer to load up to 2 files in the stacked dual flex viewer.
+            {openCount === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center border border-dashed border-[var(--vscode-border-input)] rounded-[6px] p-6 text-center text-[var(--vscode-fg-muted)]">
+                <i className="codicon codicon-files text-[36px] opacity-40 mb-2" />
+                <div className="font-medium text-[var(--vscode-fg)] text-[13px] mb-1">
+                  No Files Open
+                </div>
+                <p className="text-[12px] max-w-[260px] mb-4">
+                  Select up to 2 files from the explorer to inspect or edit side-by-side.
                 </p>
-                <button 
+                <button
+                  type="button"
                   onClick={() => setSidebarOpen(true)}
-                  className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-4 py-2 rounded-lg transition"
+                  className="bg-[var(--vscode-accent)] hover:bg-[var(--vscode-accent-hover)] text-white text-[12px] font-medium px-4 py-1.5 rounded-[4px] cursor-pointer"
                 >
-                  Browse Workspace Files
+                  Browse Files
                 </button>
               </div>
+            ) : (
+              <div className="flex-1 flex flex-col gap-2 overflow-hidden">
+                {['A', 'B'].map((slot) => {
+                  const buf = buffers[slot];
+                  if (!buf.path) return null;
+                  const isActive = lastActiveBuffer === slot;
+                  return (
+                    <div
+                      key={slot}
+                      onClick={() => setLastActiveBuffer(slot)}
+                      className={`flex-1 flex flex-col bg-[var(--vscode-bg-editor)] rounded-[6px] border overflow-hidden ${
+                        isActive
+                          ? 'border-[var(--vscode-accent)]'
+                          : 'border-[var(--vscode-border)]'
+                      }`}
+                    >
+                      <div className="h-[32px] bg-[var(--vscode-bg-chrome)] px-2.5 border-b border-[var(--vscode-border)] flex items-center justify-between text-[12px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="px-1.5 py-[1px] rounded-[2px] bg-[var(--vscode-accent)] text-[10px] font-mono font-bold text-white">
+                            {slot}
+                          </span>
+                          <span className="font-mono text-[var(--vscode-fg-active)] truncate">
+                            {buf.path}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleEdit(slot);
+                            }}
+                            className="w-[24px] h-[24px] flex items-center justify-center rounded-[3px] hover:bg-[var(--vscode-bg-hover)] text-[var(--vscode-fg)] cursor-pointer"
+                            title={buf.isEditing ? 'View' : 'Edit'}
+                          >
+                            <i
+                              className={`codicon ${
+                                buf.isEditing ? 'codicon-eye' : 'codicon-edit'
+                              } text-[14px]`}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              closeBuffer(slot);
+                            }}
+                            className="w-[24px] h-[24px] flex items-center justify-center rounded-[3px] hover:bg-[var(--vscode-bg-hover)] text-[var(--vscode-fg-muted)] cursor-pointer"
+                          >
+                            <i className="codicon codicon-close text-[14px]" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex-1 relative overflow-auto bg-[var(--vscode-bg-editor)] select-text">
+                        {buf.isEditing ? (
+                          <textarea
+                            value={buf.content}
+                            onChange={(e) =>
+                              setBuffers((prev) => ({
+                                ...prev,
+                                [slot]: { ...prev[slot], content: e.target.value },
+                              }))
+                            }
+                            className="w-full h-full bg-transparent text-[var(--vscode-fg-active)] font-mono text-[12.5px] p-2.5 outline-none resize-none leading-[1.5]"
+                            spellCheck="false"
+                          />
+                        ) : (
+                          <pre className="m-0 p-0">
+                            <code
+                              dangerouslySetInnerHTML={{
+                                __html: highlightCode(buf.content, buf.path),
+                              }}
+                            />
+                          </pre>
+                        )}
+                      </div>
+
+                      <div className="h-[30px] bg-[var(--vscode-bg-chrome)] px-2.5 border-t border-[var(--vscode-border)] flex items-center justify-between text-[11.5px]">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAgentInput(`In \`${buf.path}\`, `);
+                            setActiveTab('agent');
+                          }}
+                          className="text-[var(--vscode-accent)] hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <i className="codicon codicon-sparkle text-[12px]" />
+                          Ask Agent
+                        </button>
+                        {buf.isEditing && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              saveBuffer(slot);
+                            }}
+                            className="bg-[var(--vscode-accent)] text-white px-2.5 py-0.5 rounded-[2px] font-medium cursor-pointer"
+                          >
+                            Save
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
-
-            {/* Dual Flex Buffer Stack */}
-            <div className={`flex-1 flex flex-col gap-2 overflow-hidden ${openCount === 0 ? 'hidden' : ''}`}>
-              
-              {/* Buffer A */}
-              {buffers.A.path && (
-                <div 
-                  onClick={() => setLastActiveBuffer('A')}
-                  className={`flex-1 flex flex-col bg-[#0d121f] rounded-xl border transition-all overflow-hidden ${
-                    lastActiveBuffer === 'A' ? 'border-blue-500 shadow-[0_0_12px_rgba(59,130,246,0.2)]' : 'border-white/10'
-                  }`}
-                >
-                  <div className="bg-[#151d2f] px-3 py-1.5 border-b border-white/10 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 truncate">
-                      <span className="bg-purple-600 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded text-white">A</span>
-                      {lastActiveBuffer === 'A' && (
-                        <span className="bg-blue-600 text-[9px] font-bold px-1 py-0.5 rounded text-white">ACTIVE</span>
-                      )}
-                      <span className="font-mono text-gray-200 truncate">{buffers.A.path}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); toggleEdit('A'); }}
-                        className="p-1 rounded hover:bg-white/10 text-gray-300"
-                        title={buffers.A.isEditing ? 'View' : 'Edit'}
-                      >
-                        {buffers.A.isEditing ? <Eye size={14} /> : <Edit3 size={14} />}
-                      </button>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); closeBuffer('A'); }}
-                        className="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white"
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 relative overflow-auto bg-[#070b12] p-2">
-                    {buffers.A.isEditing ? (
-                      <textarea 
-                        value={buffers.A.content}
-                        onChange={e => setBuffers(prev => ({ ...prev, A: { ...prev.A, content: e.target.value } }))}
-                        className="w-full h-full bg-transparent text-gray-100 font-mono text-xs p-1 outline-none resize-none"
-                        spellCheck="false"
-                      />
-                    ) : (
-                      <pre className="m-0 p-0">
-                        <code 
-                          dangerouslySetInnerHTML={{ 
-                            __html: highlightCode(buffers.A.content, buffers.A.path) 
-                          }} 
-                        />
-                      </pre>
-                    )}
-                  </div>
-
-                  <div className="bg-[#151d2f] px-3 py-1 border-t border-white/10 flex items-center justify-between text-xs">
-                    <button 
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setAgentInput(`Refactor file '${buffers.A.path}': `);
-                        setActiveTab('agent');
-                      }}
-                      className="text-purple-300 bg-purple-500/15 hover:bg-purple-500/25 px-2 py-0.5 rounded text-[11px] font-medium"
-                    >
-                      🤖 Ask Agent
-                    </button>
-                    {buffers.A.isEditing && (
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); saveBuffer('A'); }}
-                        className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-0.5 rounded text-[11px] font-medium flex items-center gap-1"
-                      >
-                        <Check size={12} /> Save
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Buffer B */}
-              {buffers.B.path && (
-                <div 
-                  onClick={() => setLastActiveBuffer('B')}
-                  className={`flex-1 flex flex-col bg-[#0d121f] rounded-xl border transition-all overflow-hidden ${
-                    lastActiveBuffer === 'B' ? 'border-blue-500 shadow-[0_0_12px_rgba(59,130,246,0.2)]' : 'border-white/10'
-                  }`}
-                >
-                  <div className="bg-[#151d2f] px-3 py-1.5 border-b border-white/10 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 truncate">
-                      <span className="bg-purple-600 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded text-white">B</span>
-                      {lastActiveBuffer === 'B' && (
-                        <span className="bg-blue-600 text-[9px] font-bold px-1 py-0.5 rounded text-white">ACTIVE</span>
-                      )}
-                      <span className="font-mono text-gray-200 truncate">{buffers.B.path}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); toggleEdit('B'); }}
-                        className="p-1 rounded hover:bg-white/10 text-gray-300"
-                        title={buffers.B.isEditing ? 'View' : 'Edit'}
-                      >
-                        {buffers.B.isEditing ? <Eye size={14} /> : <Edit3 size={14} />}
-                      </button>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); closeBuffer('B'); }}
-                        className="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white"
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 relative overflow-auto bg-[#070b12] p-2">
-                    {buffers.B.isEditing ? (
-                      <textarea 
-                        value={buffers.B.content}
-                        onChange={e => setBuffers(prev => ({ ...prev, B: { ...prev.B, content: e.target.value } }))}
-                        className="w-full h-full bg-transparent text-gray-100 font-mono text-xs p-1 outline-none resize-none"
-                        spellCheck="false"
-                      />
-                    ) : (
-                      <pre className="m-0 p-0">
-                        <code 
-                          dangerouslySetInnerHTML={{ 
-                            __html: highlightCode(buffers.B.content, buffers.B.path) 
-                          }} 
-                        />
-                      </pre>
-                    )}
-                  </div>
-
-                  <div className="bg-[#151d2f] px-3 py-1 border-t border-white/10 flex items-center justify-between text-xs">
-                    <button 
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setAgentInput(`Refactor file '${buffers.B.path}': `);
-                        setActiveTab('agent');
-                      }}
-                      className="text-purple-300 bg-purple-500/15 hover:bg-purple-500/25 px-2 py-0.5 rounded text-[11px] font-medium"
-                    >
-                      🤖 Ask Agent
-                    </button>
-                    {buffers.B.isEditing && (
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); saveBuffer('B'); }}
-                        className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-0.5 rounded text-[11px] font-medium flex items-center gap-1"
-                      >
-                        <Check size={12} /> Save
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-            </div>
           </div>
         )}
 
         {/* VIEW 2: AI AGENT */}
         {activeTab === 'agent' && (
           <div className="h-full flex flex-col p-2 gap-2">
-            <div className="bg-[#151d2f] border border-white/10 rounded-xl px-3 py-2 flex items-center justify-between text-xs">
-              <span className="font-semibold text-gray-200">🤖 Gemini 2.5 Flash Aider Agent</span>
-              <span className="bg-blue-500/20 text-blue-300 font-mono text-[10px] px-2 py-0.5 rounded-full">
-                {sessionData?.model?.split('/').pop() || 'gemini-2.5-flash'}
+            <div className="h-[34px] bg-[#202020] border border-[var(--vscode-border)] rounded-[4px] px-3 flex items-center justify-between text-[12px]">
+              <span className="font-medium text-white flex items-center gap-1.5">
+                <i className="codicon codicon-sparkle text-[var(--vscode-accent)]" />
+                Agent ({sessionData?.harness || 'aider'})
               </span>
+              <button
+                type="button"
+                onClick={onOpenModelConfig}
+                className="font-mono text-[11px] text-[var(--vscode-fg-subtle)] cursor-pointer"
+              >
+                {sessionData?.model?.split('/').pop() || 'gemini-2.5-flash'}
+              </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-3 p-1">
+            <div className="flex-1 overflow-y-auto space-y-3 px-1 select-text">
               {chatMessages.map((msg, i) => (
-                <div 
-                  key={i} 
-                  className={`flex gap-2.5 max-w-[92%] ${msg.sender === 'user' ? 'ml-auto flex-row-reverse' : ''}`}
+                <div
+                  key={i}
+                  className={`p-2.5 rounded-[6px] text-[13px] border ${
+                    msg.sender === 'user'
+                      ? 'bg-[var(--vscode-bg-card)] border-[var(--vscode-border-input)] text-white ml-6 whitespace-pre-wrap'
+                      : 'bg-[#1b1b1b] border-[var(--vscode-border)] text-[var(--vscode-fg)] vscode-markdown'
+                  }`}
                 >
-                  <div className="w-7 h-7 rounded-full bg-[#1c263d] flex items-center justify-center flex-shrink-0 text-sm">
-                    {msg.sender === 'user' ? '👤' : '🤖'}
-                  </div>
-                  <div className={`p-3 rounded-2xl text-xs leading-relaxed whitespace-pre-wrap break-words ${
-                    msg.sender === 'user' 
-                      ? 'bg-blue-600 text-white' 
-                      : 'bg-[#151d2f] border border-white/10 text-gray-200'
-                  }`}>
-                    {msg.text}
-                  </div>
+                  {msg.sender === 'user' ? (
+                    msg.text
+                  ) : (
+                    <>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
+                      {msg.diffInfo?.files?.length > 0 && (
+                        <div className="mt-2 pt-2 border-t border-[var(--vscode-border)] flex flex-wrap gap-1.5">
+                          {msg.diffInfo.files.slice(0, 4).map((f) => (
+                            <button
+                              key={f.file}
+                              type="button"
+                              onClick={() => openFile(f.file)}
+                              className="px-2 py-0.5 rounded-[3px] bg-[#252526] border border-[var(--vscode-border-input)] font-mono text-[11px] text-[var(--vscode-fg)] cursor-pointer"
+                            >
+                              {f.file.split('/').pop()} (+{f.added}/-{f.deleted})
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               ))}
               {agentLoading && (
-                <div className="flex gap-2.5 max-w-[92%]">
-                  <div className="w-7 h-7 rounded-full bg-[#1c263d] flex items-center justify-center flex-shrink-0 text-sm animate-pulse">
-                    ⏳
-                  </div>
-                  <div className="p-3 rounded-2xl text-xs bg-[#151d2f] border border-white/10 text-blue-300 flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping"></span>
-                    Gemini & Aider thinking & editing code...
-                  </div>
+                <div className="p-2.5 rounded-[6px] bg-[#1b1b1b] border border-[var(--vscode-border-input)] text-[12px] flex items-center gap-2 text-[var(--vscode-fg)]">
+                  <i className="codicon codicon-loading codicon-modifier-spin text-[var(--vscode-accent)]" />
+                  Working with {sessionData?.harness || 'aider'}...
                 </div>
               )}
               <div ref={chatBottomRef} />
             </div>
 
-            {/* Quick Prompt Pills */}
-            <div className="flex gap-1.5 overflow-x-auto py-1">
-              <button 
-                onClick={() => setAgentInput('Summarize uncommitted git diff')}
-                className="bg-[#151d2f] border border-white/10 text-gray-300 hover:text-white px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap flex-shrink-0"
-              >
-                🌿 Git Diff Summary
-              </button>
-              <button 
-                onClick={() => setAgentInput('Explain repo architecture')}
-                className="bg-[#151d2f] border border-white/10 text-gray-300 hover:text-white px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap flex-shrink-0"
-              >
-                🔍 Explain Structure
-              </button>
-              <button 
-                onClick={() => {
-                  const activeBuf = buffers[lastActiveBuffer];
-                  if (activeBuf?.path) {
-                    setAgentInput(`Explain and optimize '${activeBuf.path}'`);
-                  } else {
-                    alert('Open a file first.');
-                  }
-                }}
-                className="bg-[#151d2f] border border-white/10 text-gray-300 hover:text-white px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap flex-shrink-0"
-              >
-                📄 Active File Review
-              </button>
-            </div>
-
-            <form onSubmit={handleSendAgent} className="flex gap-2 bg-[#151d2f] border border-white/10 rounded-full px-3 py-1.5">
-              <input 
-                type="text" 
+            <form
+              onSubmit={handleSendAgent}
+              className="flex gap-2 bg-[var(--vscode-bg-input)] border border-[var(--vscode-border-input)] focus-within:border-[var(--vscode-focus-border)] rounded-[4px] px-2.5 py-1.5"
+            >
+              <input
+                type="text"
                 value={agentInput}
-                onChange={e => setAgentInput(e.target.value)}
-                placeholder="Ask agent to write or edit code..."
-                className="flex-1 bg-transparent text-xs text-white placeholder-gray-500 outline-none"
+                onChange={(e) => setAgentInput(e.target.value)}
+                placeholder="Ask agent to edit code or explain..."
+                className="flex-1 bg-transparent text-[13px] text-white placeholder-[var(--vscode-fg-placeholder)] outline-none"
               />
-              <button 
-                type="submit" 
+              <button
+                type="submit"
                 disabled={agentLoading || !agentInput.trim()}
-                className="w-8 h-8 rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white flex items-center justify-center transition"
+                className="h-[28px] px-2.5 rounded-[3px] bg-[var(--vscode-accent)] disabled:opacity-40 text-white flex items-center justify-center cursor-pointer"
               >
-                <Send size={14} />
+                <i className="codicon codicon-send text-[13px]" />
               </button>
             </form>
           </div>
@@ -595,94 +628,107 @@ export default function PocketIDE({
         {/* VIEW 3: TERMINAL */}
         {activeTab === 'terminal' && (
           <div className="h-full flex flex-col p-2 gap-2">
-            <div className="bg-[#151d2f] border border-white/10 rounded-t-xl px-3 py-2 flex items-center justify-between text-xs">
-              <span className="font-semibold text-gray-200">💻 Remote Shell Terminal</span>
-              <button 
-                onClick={() => setTerminalLines([{ text: 'Terminal cleared.', type: 'system' }])}
-                className="text-[11px] text-gray-400 hover:text-white"
+            <div className="h-[32px] bg-[#202020] border border-[var(--vscode-border)] rounded-[4px] px-3 flex items-center justify-between text-[12px]">
+              <span className="font-medium text-white flex items-center gap-1.5">
+                <i className="codicon codicon-terminal text-[var(--vscode-accent)]" />
+                Remote Shell
+              </span>
+              <button
+                type="button"
+                onClick={() => setTerminalLines([{ text: 'Cleared.', type: 'system' }])}
+                className="text-[11px] text-[var(--vscode-fg-muted)] hover:text-white cursor-pointer"
               >
                 Clear
               </button>
             </div>
 
-            <div className="flex-1 bg-[#05080f] border border-white/10 p-3 font-mono text-xs overflow-y-auto space-y-1">
+            <div className="flex-1 bg-[var(--vscode-bg-editor)] border border-[var(--vscode-border)] rounded-[4px] p-2.5 font-mono text-[12px] overflow-y-auto space-y-1 select-text">
               {terminalLines.map((line, idx) => (
-                <div key={idx} className={`leading-relaxed break-all ${
-                  line.type === 'cmd' ? 'text-cyan-400 font-bold' :
-                  line.type === 'error' ? 'text-rose-400' :
-                  line.type === 'system' ? 'text-gray-500 italic' :
-                  'text-gray-300'
-                }`}>
+                <div
+                  key={idx}
+                  className={`leading-[1.45] break-all whitespace-pre-wrap ${
+                    line.type === 'cmd'
+                      ? 'text-[#3794ff] font-semibold'
+                      : line.type === 'error'
+                      ? 'text-[var(--vscode-error)]'
+                      : line.type === 'system'
+                      ? 'text-[var(--vscode-fg-muted)] italic'
+                      : 'text-[var(--vscode-fg)]'
+                  }`}
+                >
                   {renderAnsiText(line.text)}
                 </div>
               ))}
               <div ref={terminalBottomRef} />
             </div>
 
-            {/* Quick Command Chips */}
-            <div className="flex gap-1.5 overflow-x-auto py-1">
-              {['git status', 'git diff', 'ls -la', 'python devbot.py'].map(cmd => (
-                <button 
+            <div className="flex gap-1.5 overflow-x-auto py-0.5">
+              {['git status', 'git diff --stat', 'git log -n 5 --oneline', 'ls -la'].map((cmd) => (
+                <button
                   key={cmd}
+                  type="button"
                   onClick={() => handleRunCommand(cmd)}
-                  className="bg-[#151d2f] border border-white/10 text-gray-300 hover:text-white px-2.5 py-1 rounded-lg text-[11px] font-mono whitespace-nowrap flex-shrink-0"
+                  className="bg-[#252526] border border-[var(--vscode-border-input)] text-[var(--vscode-fg)] px-2.5 py-1 rounded-[3px] text-[11px] font-mono whitespace-nowrap flex-shrink-0 cursor-pointer"
                 >
                   {cmd}
                 </button>
               ))}
             </div>
 
-            <form onSubmit={e => { e.preventDefault(); handleRunCommand(); }} className="flex items-center gap-2 bg-[#151d2f] border border-white/10 rounded-lg px-3 py-2">
-              <span className="text-emerald-400 font-mono font-bold">$</span>
-              <input 
-                type="text" 
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleRunCommand();
+              }}
+              className="flex items-center gap-2 bg-[var(--vscode-bg-input)] border border-[var(--vscode-border-input)] focus-within:border-[var(--vscode-focus-border)] rounded-[4px] px-2.5 py-1.5"
+            >
+              <span className="text-[var(--vscode-success)] font-mono font-bold">$</span>
+              <input
+                type="text"
                 value={terminalInput}
-                onChange={e => setTerminalInput(e.target.value)}
-                placeholder="Type shell command (e.g. git status)..."
-                className="flex-1 bg-transparent font-mono text-xs text-white placeholder-gray-500 outline-none"
+                onChange={(e) => setTerminalInput(e.target.value)}
+                placeholder="Shell command..."
+                className="flex-1 bg-transparent font-mono text-[12.5px] text-white placeholder-[var(--vscode-fg-placeholder)] outline-none"
               />
-              <button type="submit" className="bg-blue-600 hover:bg-blue-500 text-white text-xs px-3 py-1 rounded font-medium">
-                Exec
+              <button
+                type="submit"
+                className="bg-[var(--vscode-accent)] text-white text-[12px] px-2.5 py-1 rounded-[2px] cursor-pointer"
+              >
+                Run
               </button>
             </form>
           </div>
         )}
-
       </main>
 
-      {/* Floating Pill Bottom Dock */}
-      <nav className="fixed bottom-3 left-1/2 -translate-x-1/2 w-[90vw] max-w-sm h-13 bg-[#151d2f]/90 backdrop-blur-xl border border-white/15 rounded-full shadow-2xl flex items-center justify-around px-2 z-30">
-        <button 
-          onClick={() => setActiveTab('files')}
-          className={`flex-1 h-9 rounded-full flex items-center justify-center gap-1.5 text-xs font-semibold transition ${
-            activeTab === 'files' ? 'bg-blue-600 text-white shadow-md' : 'text-gray-400 hover:text-gray-200'
-          }`}
-        >
-          <FileCode size={16} />
-          <span>Files</span>
-        </button>
-
-        <button 
-          onClick={() => setActiveTab('agent')}
-          className={`flex-1 h-9 rounded-full flex items-center justify-center gap-1.5 text-xs font-semibold transition ${
-            activeTab === 'agent' ? 'bg-blue-600 text-white shadow-md' : 'text-gray-400 hover:text-gray-200'
-          }`}
-        >
-          <Bot size={16} />
-          <span>AI Agent</span>
-        </button>
-
-        <button 
-          onClick={() => setActiveTab('terminal')}
-          className={`flex-1 h-9 rounded-full flex items-center justify-center gap-1.5 text-xs font-semibold transition ${
-            activeTab === 'terminal' ? 'bg-blue-600 text-white shadow-md' : 'text-gray-400 hover:text-gray-200'
-          }`}
-        >
-          <TerminalIcon size={16} />
-          <span>Terminal</span>
-        </button>
+      {/* Bottom Dock */}
+      <nav
+        className="fixed bottom-2 left-1/2 -translate-x-1/2 w-[92vw] max-w-[380px] h-[48px] bg-[#202020]/95 backdrop-blur-md border border-[var(--vscode-border-widget)] rounded-[8px] shadow-2xl flex items-center justify-around px-1.5 z-30"
+        style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        {[
+          { id: 'files', icon: 'codicon-files', label: 'Files' },
+          { id: 'agent', icon: 'codicon-sparkle', label: 'Agent' },
+          { id: 'terminal', icon: 'codicon-terminal', label: 'Terminal' },
+        ].map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex-1 h-[36px] rounded-[5px] flex items-center justify-center gap-1.5 text-[12px] font-medium cursor-pointer transition-colors ${
+                active
+                  ? 'bg-[var(--vscode-accent)] text-white'
+                  : 'text-[var(--vscode-fg-subtle)] hover:text-white'
+              }`}
+            >
+              <i className={`codicon ${tab.icon} text-[15px]`} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </nav>
-
     </div>
   );
 }
