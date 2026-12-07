@@ -1,13 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { getFileIconMeta } from '../../utils/treeBuilder';
 
 /**
  * VS Code Command Palette (Ctrl+Shift+P) & File Quick Open (Ctrl+P).
  * Exact #222222 surface, #454545 1px border, keyboard navigation.
  */
-export default function CommandPalette({
-  open,
-  initialMode = 'files', // 'files' | 'commands'
+function CommandPaletteInner({
+  initialMode = 'files',
   onClose,
   fileTree = [],
   onOpenFile,
@@ -15,13 +14,6 @@ export default function CommandPalette({
 }) {
   const [query, setQuery] = useState(initialMode === 'commands' ? '>' : '');
   const [selectedIdx, setSelectedIdx] = useState(0);
-
-  useEffect(() => {
-    if (open) {
-      setQuery(initialMode === 'commands' ? '>' : '');
-      setSelectedIdx(0);
-    }
-  }, [open, initialMode]);
 
   const isCommandMode = query.startsWith('>');
   const cleanQuery = (isCommandMode ? query.slice(1) : query).trim().toLowerCase();
@@ -43,11 +35,7 @@ export default function CommandPalette({
       }));
   }, [isCommandMode, cleanQuery, commands, fileTree]);
 
-  useEffect(() => {
-    setSelectedIdx(0);
-  }, [query]);
-
-  if (!open) return null;
+  const safeIdx = Math.min(selectedIdx, Math.max(0, items.length - 1));
 
   function runSelected(item) {
     if (!item) return;
@@ -71,7 +59,7 @@ export default function CommandPalette({
       setSelectedIdx((i) => Math.max(i - 1, 0));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      runSelected(items[selectedIdx]);
+      runSelected(items[safeIdx]);
     }
   }
 
@@ -89,7 +77,10 @@ export default function CommandPalette({
             autoFocus
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIdx(0);
+            }}
             onKeyDown={handleKeyDown}
             placeholder="Search files by name (type > for commands)"
             className="w-full h-[26px] px-2 text-[13px] bg-[var(--vscode-bg-input)] border border-[var(--vscode-focus-border)] text-white placeholder-[var(--vscode-fg-placeholder)] outline-none rounded-[2px]"
@@ -98,7 +89,7 @@ export default function CommandPalette({
 
         <div className="max-h-[340px] overflow-y-auto py-1">
           {items.map((item, idx) => {
-            const selected = idx === selectedIdx;
+            const selected = idx === safeIdx;
             const iconMeta =
               item.kind === 'file'
                 ? getFileIconMeta(item.label)
@@ -145,5 +136,10 @@ export default function CommandPalette({
       </div>
     </div>
   );
+}
+
+export default function CommandPalette({ open, initialMode = 'files', ...rest }) {
+  if (!open) return null;
+  return <CommandPaletteInner key={initialMode} initialMode={initialMode} {...rest} />;
 }
 

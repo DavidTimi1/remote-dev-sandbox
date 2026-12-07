@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import PocketIDE from './components/PocketIDE';
 import AntigravityIDE from './components/AntigravityIDE';
 import QuickModal from './components/vscode/primitives/QuickModal';
@@ -7,13 +7,16 @@ import { clearFileCache } from './utils/fileCache';
 
 export default function App() {
   // Parse deep-link parameters (?session=...&file=...&tab=...&view=...)
-  const initialParams = useRef(new URLSearchParams(window.location.search));
-  const [deepLinkFile, setDeepLinkFile] = useState(() => initialParams.current.get('file') || '');
-  const [deepLinkTab, setDeepLinkTab] = useState(() => initialParams.current.get('tab') || '');
+  const [deepLinkFile, setDeepLinkFile] = useState(
+    () => new URLSearchParams(window.location.search).get('file') || ''
+  );
+  const [deepLinkTab, setDeepLinkTab] = useState(
+    () => new URLSearchParams(window.location.search).get('tab') || ''
+  );
 
   // View mode: 'mobile' | 'desktop'
   const [viewMode, setViewMode] = useState(() => {
-    const viewParam = initialParams.current.get('view');
+    const viewParam = new URLSearchParams(window.location.search).get('view');
     if (viewParam === 'desktop' || viewParam === 'mobile') return viewParam;
 
     const pathname = window.location.pathname;
@@ -114,7 +117,7 @@ export default function App() {
       }
 
       setAuthenticated(true);
-      const targetSession = initialParams.current.get('session');
+      const targetSession = new URLSearchParams(window.location.search).get('session');
       if (targetSession) {
         await apiCall('/api/sessions/switch', 'POST', { name: targetSession });
       }

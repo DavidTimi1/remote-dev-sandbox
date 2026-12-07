@@ -4,7 +4,8 @@ export function renderAnsiText(text) {
   if (!text) return '';
 
   // Standard ANSI color codes mapping
-  const ansiRegex = /\u001b\[([0-9;]+)m([^\u001b]*)/g;
+  const ESC = String.fromCharCode(27);
+  const ansiRegex = new RegExp(`${ESC}\\[([0-9;]+)m([^${ESC}]*)`, 'g');
   let result = [];
   let lastIndex = 0;
   let match;
