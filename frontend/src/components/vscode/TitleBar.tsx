@@ -1,11 +1,19 @@
 import React from 'react';
 import IconButton from './primitives/IconButton';
+import type { SessionData, ViewMode } from '../../types/ide';
 
-/**
- * VS Code Dark Modern Title Bar (35px height, #181818, 1px solid #2B2B2B bottom).
- * Features left branding/workspace label, centered Command Center search pill,
- * and right layout toggle icons (Primary Sidebar, Bottom Panel, Secondary AI Sidebar).
- */
+interface TitleBarProps {
+  sessionData: SessionData | null;
+  showPrimarySidebar: boolean;
+  onTogglePrimarySidebar: () => void;
+  showBottomPanel: boolean;
+  onToggleBottomPanel: () => void;
+  showAgentSidebar: boolean;
+  onToggleAgentSidebar: () => void;
+  onOpenCommandPalette: (mode: 'files' | 'commands') => void;
+  onSwitchView: (mode: ViewMode) => void;
+}
+
 export default function TitleBar({
   sessionData,
   showPrimarySidebar,
@@ -16,14 +24,13 @@ export default function TitleBar({
   onToggleAgentSidebar,
   onOpenCommandPalette,
   onSwitchView,
-}) {
+}: TitleBarProps) {
   const repoLabel = sessionData?.repo
     ? sessionData.repo.split('/').filter(Boolean).pop()
     : 'remote-dev-sandbox';
 
   return (
     <header className="h-[35px] bg-[var(--vscode-bg-chrome)] border-b border-[var(--vscode-border)] px-2.5 flex items-center justify-between flex-shrink-0 select-none z-20">
-      {/* Left: App Icon + Workspace Name */}
       <div className="flex items-center gap-2 min-w-0 w-[240px]">
         <i className="codicon codicon-code text-[16px] text-[var(--vscode-accent)] flex-shrink-0" />
         <span className="text-[12px] text-[var(--vscode-fg)] font-medium truncate">
@@ -34,10 +41,9 @@ export default function TitleBar({
         </span>
       </div>
 
-      {/* Center: VS Code Command Center Search Pill */}
       <button
         type="button"
-        onClick={() => onOpenCommandPalette?.('files')}
+        onClick={() => onOpenCommandPalette('files')}
         title="Quick Open File (Ctrl+P) or Commands (Ctrl+Shift+P)"
         className="flex-1 max-w-[440px] h-[22px] mx-3 px-2.5 rounded-[6px] bg-[var(--vscode-bg-elevated)] hover:bg-[#2a2a2a] border border-[var(--vscode-border-input)] flex items-center justify-center gap-1.5 text-[12px] text-[var(--vscode-fg-subtle)] transition-colors cursor-pointer"
       >
@@ -48,7 +54,6 @@ export default function TitleBar({
         </span>
       </button>
 
-      {/* Right: Authentic VS Code Layout Control Icons + Mobile Switch */}
       <div className="flex items-center justify-end gap-0.5 w-[240px]">
         <IconButton
           icon={showPrimarySidebar ? 'codicon-layout-sidebar-left' : 'codicon-layout-sidebar-left-off'}
@@ -72,7 +77,7 @@ export default function TitleBar({
         <IconButton
           icon="codicon-device-mobile"
           title="Switch to Mobile Pocket IDE"
-          onClick={() => onSwitchView?.('mobile')}
+          onClick={() => onSwitchView('mobile')}
         />
       </div>
     </header>

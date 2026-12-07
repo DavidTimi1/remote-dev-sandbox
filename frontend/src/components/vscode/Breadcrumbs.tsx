@@ -1,10 +1,11 @@
 import React from 'react';
 import { getFileIconMeta } from '../../utils/treeBuilder';
 
-/**
- * VS Code Dark Modern Breadcrumbs Bar (22px height, #1F1F1F).
- */
-export default function Breadcrumbs({ filePath }) {
+interface BreadcrumbsProps {
+  filePath?: string | null;
+}
+
+export default function Breadcrumbs({ filePath }: BreadcrumbsProps) {
   if (!filePath) return null;
   const segments = filePath.split('/').filter(Boolean);
   const fileName = segments[segments.length - 1] || '';

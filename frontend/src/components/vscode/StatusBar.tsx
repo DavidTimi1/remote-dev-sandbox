@@ -1,11 +1,19 @@
 import React from 'react';
 import { getMonacoLanguage } from '../../utils/treeBuilder';
+import type { CursorPosition, EditorTab, SessionData, ViewMode } from '../../types/ide';
 
-/**
- * VS Code Dark Modern Status Bar (22px height, #181818, 1px solid #2B2B2B top).
- * Far-left #0078D4 Remote Host indicator pill, Git branch, right cursor Ln/Col,
- * encoding, language, model, and on-demand Usage modal trigger.
- */
+interface StatusBarProps {
+  sessionData: SessionData | null;
+  activeTab: EditorTab | null;
+  cursor: CursorPosition;
+  wsConnected: boolean;
+  onOpenSessions: () => void;
+  onOpenDiff: () => void;
+  onOpenModelConfig: () => void;
+  onOpenUsage: () => void;
+  onSwitchView: (mode: ViewMode) => void;
+}
+
 export default function StatusBar({
   sessionData,
   activeTab,
@@ -16,15 +24,13 @@ export default function StatusBar({
   onOpenModelConfig,
   onOpenUsage,
   onSwitchView,
-}) {
+}: StatusBarProps) {
   const language = activeTab ? getMonacoLanguage(activeTab.path) : '';
   const modelShort = sessionData?.model?.split('/').pop() || 'gemini-2.5-flash';
 
   return (
     <footer className="h-[22px] bg-[var(--vscode-bg-chrome)] border-t border-[var(--vscode-border)] flex items-center justify-between text-[12px] text-[var(--vscode-fg)] flex-shrink-0 select-none z-20">
-      {/* Left Cluster */}
       <div className="flex items-center h-full min-w-0">
-        {/* Authentic VS Code Remote SSH / VPS Blue Pill */}
         <button
           type="button"
           onClick={onOpenSessions}
@@ -37,7 +43,6 @@ export default function StatusBar({
           </span>
         </button>
 
-        {/* Git Branch */}
         <button
           type="button"
           onClick={onOpenDiff}
@@ -53,7 +58,6 @@ export default function StatusBar({
           )}
         </button>
 
-        {/* Live WS Sync Indicator */}
         <span
           title={wsConnected ? 'Live WebSocket sync connected' : 'WebSocket reconnecting'}
           className="h-full px-2 flex items-center gap-1 text-[11px] text-[var(--vscode-fg-muted)]"
@@ -67,7 +71,6 @@ export default function StatusBar({
         </span>
       </div>
 
-      {/* Right Cluster */}
       <div className="flex items-center h-full">
         {activeTab && !activeTab.isDiff && (
           <>
@@ -102,7 +105,7 @@ export default function StatusBar({
 
         <button
           type="button"
-          onClick={() => onSwitchView?.('mobile')}
+          onClick={() => onSwitchView('mobile')}
           title="Switch to Mobile Pocket IDE"
           className="h-full px-2 hover:bg-[var(--vscode-bg-hover)] flex items-center gap-1 cursor-pointer"
         >

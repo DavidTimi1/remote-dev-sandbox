@@ -1,21 +1,29 @@
 import React from 'react';
 import IconButton from './primitives/IconButton';
 import { getFileIconMeta } from '../../utils/treeBuilder';
+import type { EditorTab } from '../../types/ide';
 
-/**
- * VS Code Dark Modern Editor Tab Bar (35px height, #181818 strip).
- * Active tab merges seamlessly into #1F1F1F editor with a 1px solid #0078D4 top border.
- */
+interface EditorTabsProps {
+  tabs: EditorTab[];
+  activeTabId: string | null;
+  activeTab: EditorTab | null;
+  onSelectTab: (id: string) => void;
+  onCloseTab: (id: string) => void;
+  onSaveActive: (id: string) => void;
+  onOpenDiffActive: (path: string) => void;
+  onAskAgentActive: (path: string) => void;
+}
+
 export default function EditorTabs({
   tabs = [],
   activeTabId,
+  activeTab,
   onSelectTab,
   onCloseTab,
   onSaveActive,
   onOpenDiffActive,
   onAskAgentActive,
-  activeTab,
-}) {
+}: EditorTabsProps) {
   return (
     <div className="h-[35px] bg-[var(--vscode-bg-chrome)] border-b border-[var(--vscode-border)] flex items-center justify-between flex-shrink-0 select-none">
       <div className="flex items-center h-full overflow-x-auto flex-1 min-w-0">
@@ -38,11 +46,9 @@ export default function EditorTabs({
                   : 'bg-[var(--vscode-bg-chrome)] text-[var(--vscode-fg-subtle)] hover:bg-[#1f1f1f]/60'
               }`}
             >
-              {/* Exact 1px #0078D4 top border on active tab */}
               {isActive && (
                 <span className="absolute top-0 left-0 right-0 h-[1px] bg-[var(--vscode-accent)]" />
               )}
-              {/* Seamless bottom merge covering the 1px strip border */}
               {isActive && (
                 <span className="absolute -bottom-[1px] left-0 right-0 h-[1px] bg-[var(--vscode-bg-editor)] z-10" />
               )}
@@ -80,23 +86,22 @@ export default function EditorTabs({
         })}
       </div>
 
-      {/* Right Editor Group Actions */}
       {activeTab && !activeTab.isDiff && (
         <div className="flex items-center gap-0.5 px-2 flex-shrink-0">
           <IconButton
             icon="codicon-save"
             title="Save (Ctrl+S)"
-            onClick={() => onSaveActive?.(activeTab.id)}
+            onClick={() => onSaveActive(activeTab.id)}
           />
           <IconButton
             icon="codicon-diff"
             title="Open Git Diff for File"
-            onClick={() => onOpenDiffActive?.(activeTab.path)}
+            onClick={() => onOpenDiffActive(activeTab.path)}
           />
           <IconButton
             icon="codicon-sparkle"
             title="Ask AI Agent about this file"
-            onClick={() => onAskAgentActive?.(activeTab.path)}
+            onClick={() => onAskAgentActive(activeTab.path)}
           />
         </div>
       )}

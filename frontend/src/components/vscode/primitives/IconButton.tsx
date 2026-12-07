@@ -1,18 +1,26 @@
 import React from 'react';
 
-/**
- * Crisp VS Code toolbar icon button (22x22 default, 4px radius, #2A2D2E hover).
- */
+interface IconButtonProps {
+  icon?: string;
+  title?: string;
+  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  active?: boolean;
+  disabled?: boolean;
+  size?: 'sm' | 'md';
+  className?: string;
+  children?: React.ReactNode;
+}
+
 export default function IconButton({
   icon,
   title,
   onClick,
   active = false,
   disabled = false,
-  size = 'sm', // 'sm' (22px) | 'md' (26px)
+  size = 'sm',
   className = '',
   children,
-}) {
+}: IconButtonProps) {
   const dim = size === 'md' ? 'h-[26px] min-w-[26px] px-1' : 'h-[22px] min-w-[22px] px-0.5';
   return (
     <button

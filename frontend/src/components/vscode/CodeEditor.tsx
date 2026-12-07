@@ -1,10 +1,11 @@
 import React, { useEffect, useRef } from 'react';
-import Editor, { DiffEditor } from '@monaco-editor/react';
+import Editor, { DiffEditor, type Monaco } from '@monaco-editor/react';
 import { getMonacoLanguage } from '../../utils/treeBuilder';
+import type { CursorPosition, EditorTab } from '../../types/ide';
 
 let themeDefined = false;
 
-function defineDarkModernTheme(monaco) {
+function defineDarkModernTheme(monaco: Monaco) {
   if (themeDefined) return;
   monaco.editor.defineTheme('vscode-dark-modern', {
     base: 'vs-dark',
@@ -29,17 +30,23 @@ function defineDarkModernTheme(monaco) {
   themeDefined = true;
 }
 
-/**
- * Authentic VS Code Monaco Editor + Side-by-Side DiffEditor.
- */
+interface CodeEditorProps {
+  tab: EditorTab | null;
+  onChange: (value: string) => void;
+  onSave: (tabId: string) => void;
+  onCursorChange: (pos: CursorPosition) => void;
+  revealLine?: number | null;
+}
+
 export default function CodeEditor({
   tab,
   onChange,
   onSave,
   onCursorChange,
   revealLine,
-}) {
-  const editorRef = useRef(null);
+}: CodeEditorProps) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const editorRef = useRef<any>(null);
 
   useEffect(() => {
     if (editorRef.current && revealLine && !tab?.isDiff) {
@@ -87,15 +94,14 @@ export default function CodeEditor({
         value={tab.content}
         theme="vscode-dark-modern"
         beforeMount={defineDarkModernTheme}
-        onChange={(val) => onChange?.(val ?? '')}
+        onChange={(val) => onChange(val ?? '')}
         onMount={(editor, monaco) => {
           editorRef.current = editor;
-          // Bind Ctrl+S / Cmd+S directly inside Monaco
           editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-            onSave?.(tab.id);
+            onSave(tab.id);
           });
           editor.onDidChangeCursorPosition((e) => {
-            onCursorChange?.({
+            onCursorChange({
               line: e.position.lineNumber,
               column: e.position.column,
             });

@@ -3,15 +3,14 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { buildWsUrl } from '../../api';
 
-/**
- * Authentic VS Code Integrated Terminal powered by xterm.js + WebSocket Linux PTY (/ws/pty).
- * Automatically resizes on panel drag and supports reconnect.
- */
-export default function TerminalPane({ sessionName, height }) {
-  const containerRef = useRef(null);
-  const termRef = useRef(null);
-  const fitRef = useRef(null);
-  const wsRef = useRef(null);
+interface TerminalPaneProps {
+  sessionName: string;
+  height: number;
+}
+
+export default function TerminalPane({ sessionName, height }: TerminalPaneProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
   const [connected, setConnected] = useState(false);
   const [reconnectTick, setReconnectTick] = useState(0);
 
@@ -58,23 +57,15 @@ export default function TerminalPane({ sessionName, height }) {
       }
     }, 50);
 
-    termRef.current = term;
     fitRef.current = fitAddon;
 
     const ws = new WebSocket(buildWsUrl('/ws/pty'));
-    wsRef.current = ws;
 
     ws.onopen = () => {
       setConnected(true);
       try {
         fitAddon.fit();
-        ws.send(
-          JSON.stringify({
-            type: 'resize',
-            rows: term.rows,
-            cols: term.cols,
-          })
-        );
+        ws.send(JSON.stringify({ type: 'resize', rows: term.rows, cols: term.cols }));
       } catch {
         // ignore
       }
@@ -82,12 +73,12 @@ export default function TerminalPane({ sessionName, height }) {
 
     ws.onmessage = (event) => {
       try {
-        const msg = JSON.parse(event.data);
+        const msg = JSON.parse(event.data) as { type?: string; data?: string };
         if (msg.type === 'output' && msg.data) {
           term.write(msg.data);
         }
       } catch {
-        term.write(event.data);
+        term.write(String(event.data));
       }
     };
 
@@ -96,9 +87,7 @@ export default function TerminalPane({ sessionName, height }) {
       term.writeln('\r\n\x1b[90m[PTY disconnected — click Reconnect in terminal bar]\x1b[0m');
     };
 
-    ws.onerror = () => {
-      setConnected(false);
-    };
+    ws.onerror = () => setConnected(false);
 
     const dataDisposable = term.onData((data) => {
       if (ws.readyState === WebSocket.OPEN) {
@@ -110,13 +99,7 @@ export default function TerminalPane({ sessionName, height }) {
       try {
         fitAddon.fit();
         if (ws.readyState === WebSocket.OPEN) {
-          ws.send(
-            JSON.stringify({
-              type: 'resize',
-              rows: term.rows,
-              cols: term.cols,
-            })
-          );
+          ws.send(JSON.stringify({ type: 'resize', rows: term.rows, cols: term.cols }));
         }
       } catch {
         // ignore
@@ -136,7 +119,6 @@ export default function TerminalPane({ sessionName, height }) {
     };
   }, [sessionName, reconnectTick]);
 
-  // Refit whenever bottom panel height changes
   useEffect(() => {
     try {
       fitRef.current?.fit();

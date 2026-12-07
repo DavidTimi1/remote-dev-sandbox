@@ -2,12 +2,26 @@ import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import IconButton from './primitives/IconButton';
+import type { AgentMessage, SessionData } from '../../types/ide';
 
-/**
- * Antigravity Secondary Side Bar — AI Agent Panel.
- * Exact VS Code Dark Modern chrome (#181818), sharp 4px input composer (#313131),
- * markdown rendering, collapsible edited-files diff cards, and active-file context chip.
- */
+interface AgentSidecarProps {
+  width: number;
+  sessionData: SessionData | null;
+  activeFilePath?: string | null;
+  messages: AgentMessage[];
+  loading: boolean;
+  streamChunks: string[];
+  input: string;
+  onInputChange: (val: string) => void;
+  onSend: (e?: React.FormEvent) => void;
+  onClearChat: () => void;
+  onOpenFile: (path: string) => void;
+  onOpenFileDiff: (path: string) => void;
+  onOpenModelConfig: () => void;
+  onTriggerRevert: () => void;
+  onClose: () => void;
+}
+
 export default function AgentSidecar({
   width,
   sessionData,
@@ -24,9 +38,9 @@ export default function AgentSidecar({
   onOpenModelConfig,
   onTriggerRevert,
   onClose,
-}) {
-  const bottomRef = useRef(null);
-  const [expandedDiffs, setExpandedDiffs] = useState({});
+}: AgentSidecarProps) {
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [expandedDiffs, setExpandedDiffs] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -40,7 +54,6 @@ export default function AgentSidecar({
       style={{ width }}
       className="bg-[var(--vscode-bg-chrome)] flex flex-col flex-shrink-0 overflow-hidden select-none"
     >
-      {/* 35px Secondary Side Bar Header */}
       <div className="h-[35px] px-3 border-b border-[var(--vscode-border)] flex items-center justify-between flex-shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <i className="codicon codicon-sparkle text-[14px] text-[var(--vscode-accent)]" />
@@ -59,7 +72,6 @@ export default function AgentSidecar({
         </div>
       </div>
 
-      {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3 select-text">
         {messages.map((msg, idx) => {
           const isUser = msg.sender === 'user';
@@ -86,21 +98,14 @@ export default function AgentSidecar({
                     : 'bg-transparent border-transparent px-0 py-0 vscode-markdown'
                 }`}
               >
-                {isUser ? (
-                  msg.text
-                ) : (
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
-                )}
+                {isUser ? msg.text : <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>}
               </div>
 
-              {/* Collapsible Affected Files & Diff Actions Card */}
-              {!isUser && files.length > 0 && (
+              {!isUser && files.length > 0 && msg.diffInfo && (
                 <div className="rounded-[4px] border border-[var(--vscode-border)] bg-[#1c1c1c] overflow-hidden text-[12px]">
                   <button
                     type="button"
-                    onClick={() =>
-                      setExpandedDiffs((prev) => ({ ...prev, [idx]: !isFilesOpen }))
-                    }
+                    onClick={() => setExpandedDiffs((prev) => ({ ...prev, [idx]: !isFilesOpen }))}
                     className="w-full h-[26px] px-2 flex items-center justify-between hover:bg-[var(--vscode-bg-hover)] cursor-pointer select-none"
                   >
                     <span className="flex items-center gap-1.5 text-[var(--vscode-fg)]">
@@ -132,7 +137,7 @@ export default function AgentSidecar({
                         >
                           <button
                             type="button"
-                            onClick={() => onOpenFile?.(f.file)}
+                            onClick={() => onOpenFile(f.file)}
                             className="truncate text-left font-mono text-[11.5px] text-[var(--vscode-fg)] hover:text-white cursor-pointer"
                           >
                             {f.file}
@@ -147,7 +152,7 @@ export default function AgentSidecar({
                             <button
                               type="button"
                               title="Review Side-by-Side Diff"
-                              onClick={() => onOpenFileDiff?.(f.file)}
+                              onClick={() => onOpenFileDiff(f.file)}
                               className="text-[var(--vscode-fg-muted)] hover:text-white cursor-pointer"
                             >
                               <i className="codicon codicon-diff text-[12px]" />
@@ -173,7 +178,6 @@ export default function AgentSidecar({
           );
         })}
 
-        {/* Live Execution Progress */}
         {loading && (
           <div className="rounded-[4px] border border-[var(--vscode-border-input)] bg-[#1c1c1c] p-2.5 text-[12px] space-y-1.5">
             <div className="flex items-center gap-2 text-[var(--vscode-fg-active)]">
@@ -190,21 +194,17 @@ export default function AgentSidecar({
         <div ref={bottomRef} />
       </div>
 
-      {/* Composer Footer */}
       <form
         onSubmit={onSend}
         className="p-2.5 border-t border-[var(--vscode-border)] bg-[var(--vscode-bg-chrome)] space-y-1.5 flex-shrink-0"
       >
-        {/* Active Context File Chip */}
         {activeFilePath && (
           <div className="flex items-center gap-1.5 overflow-x-auto">
             <button
               type="button"
               onClick={() =>
-                onInputChange?.(
-                  input
-                    ? `${input} \`${activeFilePath}\``
-                    : `In \`${activeFilePath}\`, `
+                onInputChange(
+                  input ? `${input} \`${activeFilePath}\`` : `In \`${activeFilePath}\`, `
                 )
               }
               title="Insert active file into prompt"
@@ -219,11 +219,11 @@ export default function AgentSidecar({
         <div className="rounded-[4px] bg-[var(--vscode-bg-input)] border border-[var(--vscode-border-input)] focus-within:border-[var(--vscode-focus-border)] transition-colors">
           <textarea
             value={input}
-            onChange={(e) => onInputChange?.(e.target.value)}
+            onChange={(e) => onInputChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                onSend?.(e);
+                onSend();
               }
             }}
             rows={3}

@@ -1,9 +1,16 @@
 import React from 'react';
 
-/**
- * Clean VS Code Dark Modern empty editor state with shortcut hints.
- */
-export default function WelcomeTab({ onOpenQuickOpen, onOpenCommands, onToggleTerminal }) {
+interface WelcomeTabProps {
+  onOpenQuickOpen: () => void;
+  onOpenCommands: () => void;
+  onToggleTerminal: () => void;
+}
+
+export default function WelcomeTab({
+  onOpenQuickOpen,
+  onOpenCommands,
+  onToggleTerminal,
+}: WelcomeTabProps) {
   const shortcuts = [
     { label: 'Show All Commands', keys: 'Ctrl + Shift + P', action: onOpenCommands },
     { label: 'Go to File', keys: 'Ctrl + P', action: onOpenQuickOpen },

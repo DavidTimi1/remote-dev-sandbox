@@ -1,19 +1,21 @@
 import React, { useState } from 'react';
 import { getFileIconMeta } from '../../utils/treeBuilder';
+import type { ApiCallFn, SearchFileGroup } from '../../types/ide';
 
-/**
- * VS Code Dark Modern Search Side Bar Panel.
- * Queries /api/files/search (ripgrep/Python) and jumps directly to file + line in Monaco.
- */
-export default function SearchPanel({ apiCall, onOpenFileAtLine }) {
+interface SearchPanelProps {
+  apiCall: ApiCallFn;
+  onOpenFileAtLine: (path: string, line: number) => void;
+}
+
+export default function SearchPanel({ apiCall, onOpenFileAtLine }: SearchPanelProps) {
   const [query, setQuery] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
-  const [results, setResults] = useState([]);
+  const [results, setResults] = useState<SearchFileGroup[]>([]);
   const [searching, setSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
 
-  async function handleSearch(e) {
+  async function handleSearch(e?: React.FormEvent<HTMLFormElement>) {
     e?.preventDefault();
     const q = query.trim();
     if (!q) return;
@@ -105,7 +107,7 @@ export default function SearchPanel({ apiCall, onOpenFileAtLine }) {
               {group.matches.map((m, idx) => (
                 <div
                   key={`${group.path}-${m.line}-${idx}`}
-                  onClick={() => onOpenFileAtLine?.(group.path, m.line)}
+                  onClick={() => onOpenFileAtLine(group.path, m.line)}
                   className="h-[22px] pl-7 pr-2 flex items-center gap-2 text-[12px] font-mono text-[var(--vscode-fg-subtle)] hover:bg-[var(--vscode-bg-hover)] hover:text-[var(--vscode-fg-active)] cursor-pointer"
                 >
                   <span className="text-[11px] text-[var(--vscode-fg-muted)] w-[30px] text-right flex-shrink-0">

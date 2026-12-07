@@ -1,9 +1,16 @@
 import React from 'react';
 
-/**
- * VS Code Dark Modern Activity Bar (48px width, #181818, 1px solid #2B2B2B right).
- * Active item shows exact 2px solid #0078D4 left border and #FFFFFF icon.
- */
+export type ActivityView = 'explorer' | 'search' | 'git' | null;
+
+interface ActivityBarProps {
+  activeActivity: ActivityView;
+  onSelectActivity: (view: ActivityView) => void;
+  changedFilesCount?: number;
+  onOpenSessions: () => void;
+  onOpenLogs: () => void;
+  onOpenSettings: () => void;
+}
+
 export default function ActivityBar({
   activeActivity,
   onSelectActivity,
@@ -11,8 +18,8 @@ export default function ActivityBar({
   onOpenSessions,
   onOpenLogs,
   onOpenSettings,
-}) {
-  const topItems = [
+}: ActivityBarProps) {
+  const topItems: Array<{ id: Exclude<ActivityView, null>; icon: string; title: string; badge?: number | null }> = [
     { id: 'explorer', icon: 'codicon-files', title: 'Explorer (Ctrl+Shift+E)' },
     { id: 'search', icon: 'codicon-search', title: 'Search (Ctrl+Shift+F)' },
     {
@@ -44,7 +51,7 @@ export default function ActivityBar({
                 <span className="absolute left-0 top-0 bottom-0 w-[2px] bg-[var(--vscode-accent)]" />
               )}
               <i className={`codicon ${item.icon} text-[24px] leading-none`} />
-              {item.badge !== null && item.badge !== undefined && (
+              {item.badge != null && (
                 <span className="absolute bottom-[8px] right-[7px] min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--vscode-accent)] text-white text-[10px] font-semibold flex items-center justify-center leading-none">
                   {item.badge > 99 ? '99+' : item.badge}
                 </span>
@@ -54,7 +61,6 @@ export default function ActivityBar({
         })}
       </div>
 
-      {/* Bottom Icons: Sessions, Logs, Model/Harness Settings */}
       <div className="flex flex-col w-full pb-1">
         <button
           type="button"

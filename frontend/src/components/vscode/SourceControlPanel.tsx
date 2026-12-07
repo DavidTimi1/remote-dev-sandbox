@@ -1,10 +1,17 @@
 import React from 'react';
 import IconButton from './primitives/IconButton';
 import { getFileIconMeta } from '../../utils/treeBuilder';
+import type { GitDiffInfo, SessionData } from '../../types/ide';
 
-/**
- * VS Code Dark Modern Source Control Side Bar Panel.
- */
+interface SourceControlPanelProps {
+  sessionData: SessionData | null;
+  gitDiff: GitDiffInfo | null;
+  onOpenFileDiff: (path: string) => void;
+  onOpenFile: (path: string) => void;
+  onTriggerRevert: () => void;
+  onRefresh: () => void;
+}
+
 export default function SourceControlPanel({
   sessionData,
   gitDiff,
@@ -12,7 +19,7 @@ export default function SourceControlPanel({
   onOpenFile,
   onTriggerRevert,
   onRefresh,
-}) {
+}: SourceControlPanelProps) {
   const files = gitDiff?.files || [];
 
   return (
@@ -31,7 +38,6 @@ export default function SourceControlPanel({
         </div>
       </div>
 
-      {/* Branch & HEAD Info */}
       <div className="px-3 py-2 border-y border-[var(--vscode-border)] text-[12px] space-y-1">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-[var(--vscode-fg-active)] font-medium">
@@ -51,7 +57,6 @@ export default function SourceControlPanel({
         )}
       </div>
 
-      {/* Changes List */}
       <div className="h-[22px] px-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-[0.03em] text-[var(--vscode-fg)] select-none">
         <span>Changes</span>
         <span className="px-1.5 rounded-full bg-[#313131] text-[10px] font-normal">
@@ -66,7 +71,7 @@ export default function SourceControlPanel({
           return (
             <div
               key={f.file}
-              onClick={() => onOpenFileDiff?.(f.file)}
+              onClick={() => onOpenFileDiff(f.file)}
               className="h-[24px] px-3 flex items-center justify-between gap-2 hover:bg-[var(--vscode-bg-hover)] cursor-pointer text-[13px] group"
             >
               <div className="flex items-center gap-1.5 min-w-0">
@@ -88,7 +93,7 @@ export default function SourceControlPanel({
                   title="Open File"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onOpenFile?.(f.file);
+                    onOpenFile(f.file);
                   }}
                   className="opacity-0 group-hover:opacity-100 text-[var(--vscode-fg-muted)] hover:text-white"
                 >

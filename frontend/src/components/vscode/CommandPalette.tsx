@@ -1,36 +1,44 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { getFileIconMeta } from '../../utils/treeBuilder';
+import type { FileEntry, PaletteCommand } from '../../types/ide';
 
-/**
- * VS Code Command Palette (Ctrl+Shift+P) & File Quick Open (Ctrl+P).
- * Exact #222222 surface, #454545 1px border, keyboard navigation.
- */
-export default function CommandPalette({
-  open,
-  initialMode = 'files', // 'files' | 'commands'
+interface CommandPaletteProps {
+  open: boolean;
+  initialMode?: 'files' | 'commands';
+  onClose: () => void;
+  fileTree: FileEntry[];
+  onOpenFile: (path: string) => void;
+  commands: PaletteCommand[];
+}
+
+interface PaletteItem {
+  id: string;
+  label: string;
+  description?: string;
+  icon?: string;
+  shortcut?: string;
+  kind: 'file' | 'command';
+  action?: () => void;
+}
+
+function CommandPaletteInner({
+  initialMode = 'files',
   onClose,
   fileTree = [],
   onOpenFile,
   commands = [],
-}) {
+}: Omit<CommandPaletteProps, 'open'>) {
   const [query, setQuery] = useState(initialMode === 'commands' ? '>' : '');
   const [selectedIdx, setSelectedIdx] = useState(0);
-
-  useEffect(() => {
-    if (open) {
-      setQuery(initialMode === 'commands' ? '>' : '');
-      setSelectedIdx(0);
-    }
-  }, [open, initialMode]);
 
   const isCommandMode = query.startsWith('>');
   const cleanQuery = (isCommandMode ? query.slice(1) : query).trim().toLowerCase();
 
-  const items = useMemo(() => {
+  const items: PaletteItem[] = useMemo(() => {
     if (isCommandMode) {
       return commands
         .filter((c) => c.label.toLowerCase().includes(cleanQuery))
-        .map((c) => ({ ...c, kind: 'command' }));
+        .map((c) => ({ ...c, kind: 'command' as const }));
     }
     return fileTree
       .filter((f) => f.path.toLowerCase().includes(cleanQuery))
@@ -39,30 +47,26 @@ export default function CommandPalette({
         id: f.path,
         label: f.name,
         description: f.path,
-        kind: 'file',
+        kind: 'file' as const,
       }));
   }, [isCommandMode, cleanQuery, commands, fileTree]);
 
-  useEffect(() => {
-    setSelectedIdx(0);
-  }, [query]);
+  const safeIdx = Math.min(selectedIdx, Math.max(0, items.length - 1));
 
-  if (!open) return null;
-
-  function runSelected(item) {
+  function runSelected(item?: PaletteItem) {
     if (!item) return;
-    onClose?.();
+    onClose();
     if (item.kind === 'file') {
-      onOpenFile?.(item.id);
+      onOpenFile(item.id);
     } else {
       item.action?.();
     }
   }
 
-  function handleKeyDown(e) {
+  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Escape') {
       e.preventDefault();
-      onClose?.();
+      onClose();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSelectedIdx((i) => Math.min(i + 1, Math.max(0, items.length - 1)));
@@ -71,7 +75,7 @@ export default function CommandPalette({
       setSelectedIdx((i) => Math.max(i - 1, 0));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      runSelected(items[selectedIdx]);
+      runSelected(items[safeIdx]);
     }
   }
 
@@ -89,7 +93,10 @@ export default function CommandPalette({
             autoFocus
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIdx(0);
+            }}
             onKeyDown={handleKeyDown}
             placeholder="Search files by name (type > for commands)"
             className="w-full h-[26px] px-2 text-[13px] bg-[var(--vscode-bg-input)] border border-[var(--vscode-focus-border)] text-white placeholder-[var(--vscode-fg-placeholder)] outline-none rounded-[2px]"
@@ -98,7 +105,7 @@ export default function CommandPalette({
 
         <div className="max-h-[340px] overflow-y-auto py-1">
           {items.map((item, idx) => {
-            const selected = idx === selectedIdx;
+            const selected = idx === safeIdx;
             const iconMeta =
               item.kind === 'file'
                 ? getFileIconMeta(item.label)
@@ -145,5 +152,10 @@ export default function CommandPalette({
       </div>
     </div>
   );
+}
+
+export default function CommandPalette({ open, initialMode = 'files', ...rest }: CommandPaletteProps) {
+  if (!open) return null;
+  return <CommandPaletteInner key={initialMode} initialMode={initialMode} {...rest} />;
 }
 

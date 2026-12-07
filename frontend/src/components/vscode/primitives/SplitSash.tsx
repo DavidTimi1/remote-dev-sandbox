@@ -1,29 +1,29 @@
 import React, { useRef, useState } from 'react';
 
-/**
- * VS Code-authentic 4px draggable split sash.
- * Highlights with #0078D4 on hover or active drag without shifting layout.
- */
+interface SplitSashProps {
+  orientation?: 'vertical' | 'horizontal';
+  onDragDelta?: (delta: number) => void;
+  className?: string;
+}
+
 export default function SplitSash({
-  orientation = 'vertical', // 'vertical' (left/right resize) | 'horizontal' (top/bottom resize)
+  orientation = 'vertical',
   onDragDelta,
   className = '',
-}) {
+}: SplitSashProps) {
   const [dragging, setDragging] = useState(false);
   const lastPosRef = useRef(0);
 
-  function handlePointerDown(e) {
+  function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
     e.preventDefault();
     setDragging(true);
     lastPosRef.current = orientation === 'vertical' ? e.clientX : e.clientY;
 
-    const handleMove = (ev) => {
+    const handleMove = (ev: PointerEvent) => {
       const current = orientation === 'vertical' ? ev.clientX : ev.clientY;
       const delta = current - lastPosRef.current;
       lastPosRef.current = current;
-      if (delta !== 0) {
-        onDragDelta?.(delta);
-      }
+      if (delta !== 0) onDragDelta?.(delta);
     };
 
     const handleUp = () => {
@@ -49,9 +49,7 @@ export default function SplitSash({
     >
       <div
         className={`absolute transition-colors duration-100 ${
-          isVert
-            ? 'inset-y-0 -left-[2px] w-[4px]'
-            : 'inset-x-0 -top-[2px] h-[4px]'
+          isVert ? 'inset-y-0 -left-[2px] w-[4px]' : 'inset-x-0 -top-[2px] h-[4px]'
         } ${
           dragging
             ? 'bg-[var(--vscode-accent)]'

@@ -1,9 +1,16 @@
 import React, { useEffect } from 'react';
 import IconButton from './IconButton';
 
-/**
- * VS Code Quick-Input / Dialog surface (#222222, 1px solid #454545, 6px radius).
- */
+interface QuickModalProps {
+  open: boolean;
+  onClose?: () => void;
+  title?: string;
+  icon?: string;
+  widthClass?: string;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}
+
 export default function QuickModal({
   open,
   onClose,
@@ -12,10 +19,10 @@ export default function QuickModal({
   widthClass = 'max-w-[540px]',
   children,
   footer,
-}) {
+}: QuickModalProps) {
   useEffect(() => {
     if (!open) return;
-    const onKey = (e) => {
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose?.();
     };
     window.addEventListener('keydown', onKey);

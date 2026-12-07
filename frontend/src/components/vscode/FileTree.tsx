@@ -5,6 +5,16 @@ import {
   getFileIconMeta,
   getGitStatusColor,
 } from '../../utils/treeBuilder';
+import type { FileEntry, TreeNode as TreeNodeType } from '../../types/ide';
+
+interface TreeNodeProps {
+  node: TreeNodeType;
+  depth: number;
+  expanded: Record<string, boolean>;
+  onToggleFolder: (path: string) => void;
+  activePath?: string | null;
+  onOpenFile: (path: string) => void;
+}
 
 function TreeNode({
   node,
@@ -13,13 +23,13 @@ function TreeNode({
   onToggleFolder,
   activePath,
   onOpenFile,
-}) {
+}: TreeNodeProps) {
   const isFolder = node.type === 'folder';
   const isOpen = Boolean(expanded[node.path]);
   const isActive = !isFolder && activePath === node.path;
   const paddingLeft = 8 + depth * 12;
 
-  if (isFolder) {
+  if (node.type === 'folder') {
     return (
       <div>
         <div
@@ -27,7 +37,6 @@ function TreeNode({
           style={{ paddingLeft }}
           className="h-[22px] pr-2 flex items-center gap-1 cursor-pointer hover:bg-[var(--vscode-bg-hover)] text-[13px] select-none relative group"
         >
-          {/* Vertical indent guide */}
           {depth > 0 && (
             <span
               style={{ left: 8 + (depth - 1) * 12 + 7 }}
@@ -106,6 +115,15 @@ function TreeNode({
   );
 }
 
+interface FileTreeProps {
+  fileTree: FileEntry[];
+  repoName?: string;
+  activePath?: string | null;
+  onOpenFile: (path: string) => void;
+  onRefresh: () => void;
+  onCreateFile?: (path: string, isDir: boolean) => Promise<void> | void;
+}
+
 export default function FileTree({
   fileTree = [],
   repoName = 'WORKSPACE',
@@ -113,21 +131,21 @@ export default function FileTree({
   onOpenFile,
   onRefresh,
   onCreateFile,
-}) {
+}: FileTreeProps) {
   const tree = useMemo(() => buildHierarchicalTree(fileTree), [fileTree]);
-  const [expanded, setExpanded] = useState({ frontend: true, backend: true, src: true });
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({
+    frontend: true,
+    backend: true,
+    src: true,
+  });
   const [creating, setCreating] = useState(false);
   const [newPath, setNewPath] = useState('');
 
-  function toggleFolder(folderPath) {
+  function toggleFolder(folderPath: string) {
     setExpanded((prev) => ({ ...prev, [folderPath]: !prev[folderPath] }));
   }
 
-  function collapseAll() {
-    setExpanded({});
-  }
-
-  async function submitNewFile(e) {
+  async function submitNewFile(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const cleaned = newPath.trim();
     if (!cleaned) {
@@ -141,14 +159,12 @@ export default function FileTree({
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      {/* 35px VS Code Side Bar Header */}
       <div className="h-[35px] px-4 flex items-center justify-between flex-shrink-0 select-none">
         <span className="text-[11px] font-normal tracking-[0.04em] uppercase text-[var(--vscode-fg)]">
           Explorer
         </span>
       </div>
 
-      {/* Collapsible Workspace Section Header */}
       <div className="h-[22px] px-1.5 bg-[var(--vscode-bg-chrome)] border-t border-[var(--vscode-border)] flex items-center justify-between flex-shrink-0 select-none">
         <div className="flex items-center gap-1 min-w-0">
           <i className="codicon codicon-chevron-down text-[14px] text-[var(--vscode-fg)]" />
@@ -165,11 +181,10 @@ export default function FileTree({
             />
           )}
           <IconButton icon="codicon-refresh" title="Refresh Explorer" onClick={onRefresh} />
-          <IconButton icon="codicon-collapse-all" title="Collapse Folders" onClick={collapseAll} />
+          <IconButton icon="codicon-collapse-all" title="Collapse Folders" onClick={() => setExpanded({})} />
         </div>
       </div>
 
-      {/* Inline New File Input */}
       {creating && (
         <form onSubmit={submitNewFile} className="px-2 py-1.5 border-b border-[var(--vscode-border)]">
           <input
@@ -184,7 +199,6 @@ export default function FileTree({
         </form>
       )}
 
-      {/* Hierarchical Tree */}
       <div className="flex-1 overflow-y-auto py-0.5">
         {tree.map((node) => (
           <TreeNode
