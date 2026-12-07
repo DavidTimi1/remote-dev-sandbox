@@ -1,0 +1,32 @@
+name: CD — Automated VPS Redeployment
+
+on:
+  workflow_run:
+    workflows: ["CI — PR & Push Quality Checks"]
+    types: [completed]
+    branches: [main, master]
+  workflow_dispatch: # Allow manual one-click deploy from GitHub Actions UI
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false # Never cancel an in-flight production deploy
+
+jobs:
+  deploy:
+    name: Deploy to VPS (Health-Checked + Auto-Rollback)
+    runs-on: ubuntu-latest
+    # Only deploy if triggered manually OR if CI succeeded
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    steps:
+      - name: Execute safe deploy.sh on VPS over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            set -e
+            cd "${{ secrets.VPS_APP_DIR || '~/codes/projects/remote-dev-sandbox' }}"
+            ./deploy.sh
+
