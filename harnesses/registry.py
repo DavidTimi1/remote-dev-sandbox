@@ -154,3 +154,4 @@ def list_harnesses() -> list[dict]:
         {"name": h.name, "description": h.description}
         for h in _REGISTRY.values()
     ]
+

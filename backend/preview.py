@@ -41,3 +41,4 @@ async def capture_preview_screenshot(
         return {"ok": True, "path": out_path}
     except Exception as e:
         return {"ok": False, "error": f"Preview capture failed: {e}"}
+
