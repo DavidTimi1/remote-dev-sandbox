@@ -1,0 +1,16 @@
+[Unit]
+Description=RemoteAI IDE Telegram DevBot Daemon
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/codes/projects/remote-dev-sandbox
+EnvironmentFile=-%h/codes/projects/remote-dev-sandbox/.env
+ExecStart=%h/codes/projects/remote-dev-sandbox/.venv/bin/python devbot.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
