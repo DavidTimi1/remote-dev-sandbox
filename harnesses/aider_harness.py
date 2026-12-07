@@ -82,6 +82,8 @@ class AiderHarness(AgentHarness):
             prompt,
             "--yes",
             "--auto-commits",
+            "--no-attribute-author",
+            "--attribute-co-authored-by",
             "--no-show-model-warnings",
             "--no-pretty",
         ]
