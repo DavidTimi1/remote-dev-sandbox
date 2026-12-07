@@ -1,0 +1,135 @@
+/* ==========================================================================
+   VS Code Dark Modern — Exact Design Token Specification
+   Reference: microsoft/vscode themes/dark_modern.json
+   ========================================================================== */
+
+:root {
+  /* Core Workbench Surfaces */
+  --vscode-bg-chrome: #181818;
+  --vscode-bg-editor: #1f1f1f;
+  --vscode-bg-elevated: #222222;
+  --vscode-bg-widget: #202020;
+  --vscode-bg-input: #313131;
+  --vscode-bg-hover: #2a2d2e;
+  --vscode-bg-selection: #04395e;
+  --vscode-bg-inactive-selection: #37373d;
+  --vscode-bg-card: #252526;
+
+  /* Borders */
+  --vscode-border: #2b2b2b;
+  --vscode-border-input: #3c3c3c;
+  --vscode-border-widget: #454545;
+  --vscode-border-indent: #404040;
+
+  /* Accent & Focus */
+  --vscode-accent: #0078d4;
+  --vscode-accent-hover: #026ec1;
+  --vscode-focus-border: #0078d4;
+
+  /* Typography */
+  --vscode-fg: #cccccc;
+  --vscode-fg-active: #ffffff;
+  --vscode-fg-muted: #868686;
+  --vscode-fg-subtle: #9d9d9d;
+  --vscode-fg-placeholder: #868686;
+
+  /* Git Decoration Colors (Dark Modern) */
+  --vscode-git-modified: #e2c08d;
+  --vscode-git-added: #73c991;
+  --vscode-git-untracked: #73c991;
+  --vscode-git-deleted: #c74e39;
+  --vscode-git-renamed: #73c991;
+
+  /* Semantic Status Colors */
+  --vscode-error: #f14c4c;
+  --vscode-warning: #cca700;
+  --vscode-info: #3794ff;
+  --vscode-success: #89d185;
+
+  /* Exact Workbench Metrics */
+  --vscode-titlebar-height: 35px;
+  --vscode-activitybar-width: 48px;
+  --vscode-tab-height: 35px;
+  --vscode-header-height: 35px;
+  --vscode-breadcrumb-height: 22px;
+  --vscode-tree-row-height: 22px;
+  --vscode-statusbar-height: 22px;
+
+  /* Fonts */
+  --vscode-font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --vscode-font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, "Courier New", monospace;
+}
+
+/* VS Code Authentic Thin Flat Scrollbars */
+.vscode-workbench ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.vscode-workbench ::-webkit-scrollbar-track {
+  background: transparent;
+}
+.vscode-workbench ::-webkit-scrollbar-thumb {
+  background: rgba(121, 121, 121, 0.35);
+  border-radius: 0px;
+}
+.vscode-workbench ::-webkit-scrollbar-thumb:hover {
+  background: rgba(121, 121, 121, 0.6);
+}
+.vscode-workbench ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Focus Ring Utility */
+.vscode-focus:focus-visible {
+  outline: 1px solid var(--vscode-focus-border);
+  outline-offset: -1px;
+}
+
+/* Markdown styling inside Agent Sidecar */
+.vscode-markdown {
+  font-family: var(--vscode-font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--vscode-fg);
+}
+.vscode-markdown p {
+  margin: 0 0 8px 0;
+}
+.vscode-markdown p:last-child {
+  margin-bottom: 0;
+}
+.vscode-markdown ul,
+.vscode-markdown ol {
+  margin: 4px 0 8px 0;
+  padding-left: 18px;
+}
+.vscode-markdown li {
+  margin-bottom: 3px;
+}
+.vscode-markdown code {
+  font-family: var(--vscode-font-mono);
+  font-size: 12px;
+  background: #2b2b2b;
+  color: #e2e2e2;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.vscode-markdown pre {
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: #141414;
+  border: 1px solid var(--vscode-border);
+  border-radius: 4px;
+  overflow-x: auto;
+}
+.vscode-markdown pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.vscode-markdown strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+

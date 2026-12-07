@@ -1,4 +1,4 @@
-// RemoteAI IDE API Client
+// RemoteAI IDE API & WebSocket Client
 
 export const API_BASE = "";
 
@@ -20,24 +20,43 @@ export function setAuthToken(token) {
   }
 }
 
+export function getAuthHeaders() {
+  const headers = { "Content-Type": "application/json" };
+
+  if (window.Telegram?.WebApp?.initData) {
+    headers["x-telegram-init-data"] = window.Telegram.WebApp.initData;
+  }
+
+  const token = getAuthToken();
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+    headers["x-devbot-token"] = token;
+  }
+  return headers;
+}
+
+export function buildWsUrl(wsPath) {
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const host = window.location.host;
+  const params = new URLSearchParams();
+
+  if (window.Telegram?.WebApp?.initData) {
+    params.set("init_data", window.Telegram.WebApp.initData);
+  }
+  const token = getAuthToken();
+  if (token) {
+    params.set("token", token);
+  }
+
+  const qs = params.toString();
+  return `${proto}//${host}${wsPath}${qs ? `?${qs}` : ""}`;
+}
+
 export async function apiCall(endpoint, method = "GET", body = null) {
   try {
-    const headers = { "Content-Type": "application/json" };
-    
-    // 1. Attach Telegram initData if inside Telegram Mini App
-    if (window.Telegram?.WebApp?.initData) {
-      headers["x-telegram-init-data"] = window.Telegram.WebApp.initData;
-    }
-    
-    // 2. Attach Bearer Token if present
-    const token = getAuthToken();
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-      headers["x-devbot-token"] = token;
-    }
-
+    const headers = getAuthHeaders();
     const options = { method, headers };
-    if (body) {
+    if (body !== null && body !== undefined) {
       options.body = JSON.stringify(body);
     }
 
@@ -45,7 +64,11 @@ export async function apiCall(endpoint, method = "GET", body = null) {
     if (res.status === 401) {
       return { error: "Unauthorized", status: 401 };
     }
-    return await res.json();
+    const data = await res.json();
+    if (!res.ok && !data.error) {
+      return { error: data.detail || `HTTP ${res.status}`, status: res.status };
+    }
+    return data;
   } catch (err) {
     console.error(`API Error on ${endpoint}:`, err);
     return { error: err.message, status: 500 };

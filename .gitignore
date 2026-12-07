@@ -1,7 +1,28 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
+venv/
+*.egg-info/
+
+# Secrets & Local State (NEVER COMMIT)
 .env
-.devbot_token
+.env.*
+!.env.example
+*.pem
+*.key
+vertex-key.json
+bot.log
+*.db
+*.db-wal
+*.db-shm
+
+# Frontend
 frontend/node_modules/
 frontend/dist/
+frontend/.vite/
+
+# OS & Scratch
+.DS_Store
+Thumbs.db
+corrections.txt
