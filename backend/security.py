@@ -88,7 +88,7 @@ def mask_secrets(text: str, extra_secrets: Optional[list[str]] = None) -> str:
     # Telegram Bot Token: 123456789:ABCdef...
     text = re.sub(r"\b\d{8,11}:[A-Za-z0-9_-]{35}\b", "[REDACTED_TELEGRAM_TOKEN]", text)
     # Google API Keys
-    text = re.sub(r"\bAIza[0-9A-Za-z\-_]{35}\b", "[REDACTED_GCP_KEY]", text)
+    text = re.sub(r"\bAIza[0-9A-Za-z\-_]{30,45}\b", "[REDACTED_GCP_KEY]", text)
     # OpenAI / Anthropic style keys
     text = re.sub(r"\bsk-[A-Za-z0-9\-_]{20,}\b", "[REDACTED_API_KEY]", text)
     # Bearer headers
@@ -239,3 +239,4 @@ def get_allowed_origins() -> list[str]:
         if local not in origins:
             origins.append(local)
     return origins
+
