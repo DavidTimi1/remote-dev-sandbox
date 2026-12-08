@@ -62,6 +62,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile || pnpm install
 
+      - name: Run TypeScript typecheck
+        run: pnpm run typecheck
+
       - name: Run linter
         run: pnpm run lint
 

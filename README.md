@@ -3,11 +3,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)](requirements.txt)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)](devbot_server.py)
-[![React & Javascript](https://img.shields.io/badge/React_19-Javascript-3178C6?logo=typescript&logoColor=white)](frontend/package.json)
+[![React & TypeScript](https://img.shields.io/badge/React_19-TypeScript-3178C6?logo=typescript&logoColor=white)](frontend/tsconfig.json)
 [![Monaco Editor](https://img.shields.io/badge/Editor-Monaco-0078D4?logo=visualstudiocode&logoColor=white)](frontend/src/components/vscode/CodeEditor.tsx)
 [![Telegram](https://img.shields.io/badge/Telegram-Bot_%26_Mini_App-26A5E4?logo=telegram&logoColor=white)](devbot.py)
 
-**A cloud-native, self-hosted AI remote development environment** across **three synchronized surfaces**:
+**A cloud-native, self-hosted AI remote development environment** across **three synchronized surfaces**: 
 
 1. **Desktop Web IDE (`/desktop`)** — A pixel-faithful **VS Code Dark Modern** workbench in the browser with Monaco Editor & side-by-side DiffEditor, hierarchical Explorer, ripgrep Search, Source Control, `xterm.js` WebSocket PTY terminal, Command Palette (`Ctrl+P` / `Ctrl+Shift+P`), and an Antigravity-style AI Agent Secondary Side Bar.
 2. **Mobile / Telegram Mini App (`/` & `/mobile`)** — A thumb-friendly **PocketIDE** with dual-buffer code viewing, off-canvas Explorer, ETag (`304 Not Modified`) bandwidth caching, Telegram WebApp SDK integration (`BackButton`, `HapticFeedback`), and deep-link routing (`?session=&file=&tab=`).
