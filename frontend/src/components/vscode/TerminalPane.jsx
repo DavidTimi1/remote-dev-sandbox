@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import { buildWsUrl } from '../../api';
+import { createAuthenticatedWsUrl } from '../../api';
 
 /**
  * Authentic VS Code Integrated Terminal powered by xterm.js + WebSocket Linux PTY (/ws/pty).
@@ -61,47 +61,11 @@ export default function TerminalPane({ sessionName, height }) {
     termRef.current = term;
     fitRef.current = fitAddon;
 
-    const ws = new WebSocket(buildWsUrl('/ws/pty'));
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      setConnected(true);
-      try {
-        fitAddon.fit();
-        ws.send(
-          JSON.stringify({
-            type: 'resize',
-            rows: term.rows,
-            cols: term.cols,
-          })
-        );
-      } catch {
-        // ignore
-      }
-    };
-
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'output' && msg.data) {
-          term.write(msg.data);
-        }
-      } catch {
-        term.write(event.data);
-      }
-    };
-
-    ws.onclose = () => {
-      setConnected(false);
-      term.writeln('\r\n\x1b[90m[PTY disconnected — click Reconnect in terminal bar]\x1b[0m');
-    };
-
-    ws.onerror = () => {
-      setConnected(false);
-    };
+    let cancelled = false;
+    let ws = null;
 
     const dataDisposable = term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'input', data }));
       }
     });
@@ -109,7 +73,7 @@ export default function TerminalPane({ sessionName, height }) {
     const resizeObserver = new ResizeObserver(() => {
       try {
         fitAddon.fit();
-        if (ws.readyState === WebSocket.OPEN) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(
             JSON.stringify({
               type: 'resize',
@@ -124,11 +88,62 @@ export default function TerminalPane({ sessionName, height }) {
     });
     resizeObserver.observe(containerRef.current);
 
+    (async () => {
+      const wsUrl = await createAuthenticatedWsUrl('/ws/pty');
+      if (cancelled || !wsUrl) {
+        if (!cancelled) {
+          setConnected(false);
+          term.writeln('\x1b[31m[Failed to obtain PTY WebSocket ticket — check auth]\x1b[0m');
+        }
+        return;
+      }
+
+      ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        setConnected(true);
+        try {
+          fitAddon.fit();
+          ws.send(
+            JSON.stringify({
+              type: 'resize',
+              rows: term.rows,
+              cols: term.cols,
+            })
+          );
+        } catch {
+          // ignore
+        }
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'output' && msg.data) {
+            term.write(msg.data);
+          }
+        } catch {
+          term.write(event.data);
+        }
+      };
+
+      ws.onclose = () => {
+        setConnected(false);
+        term.writeln('\r\n\x1b[90m[PTY disconnected — click Reconnect in terminal bar]\x1b[0m');
+      };
+
+      ws.onerror = () => {
+        setConnected(false);
+      };
+    })();
+
     return () => {
+      cancelled = true;
       resizeObserver.disconnect();
       dataDisposable.dispose();
       try {
-        ws.close();
+        ws?.close();
       } catch {
         // ignore
       }

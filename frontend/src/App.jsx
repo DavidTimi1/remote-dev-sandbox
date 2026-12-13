@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import PocketIDE from './components/PocketIDE';
 import AntigravityIDE from './components/AntigravityIDE';
 import QuickModal from './components/vscode/primitives/QuickModal';
-import { apiCall, buildWsUrl, getAuthToken, setAuthToken } from './api';
+import { apiCall, createAuthenticatedWsUrl, getAuthToken, setAuthToken } from './api';
 import { clearFileCache } from './utils/fileCache';
 
 export default function App() {
@@ -134,10 +134,15 @@ export default function App() {
     let reconnectTimer;
     let cancelled = false;
 
-    function connect() {
+    async function connect() {
       if (cancelled) return;
+      const url = await createAuthenticatedWsUrl('/ws/events');
+      if (!url || cancelled) {
+        if (!cancelled) reconnectTimer = setTimeout(connect, 4000);
+        return;
+      }
       try {
-        ws = new WebSocket(buildWsUrl('/ws/events'));
+        ws = new WebSocket(url);
       } catch {
         return;
       }

@@ -219,6 +219,38 @@ def verify_auth_token(token: str) -> bool:
     return hmac.compare_digest(token.strip(), DEVBOT_AUTH_TOKEN)
 
 
+# ----------------- Single-Use Short-Lived WebSocket Tickets -----------------
+# Prevents exposing long-lived DEVBOT_AUTH_TOKEN or Telegram initData in WS URLs.
+_ws_tickets: dict[str, tuple[float, dict]] = {}
+WS_TICKET_TTL_SECONDS = 30.0
+
+
+def create_ws_ticket(auth_context: dict) -> str:
+    """Mint a cryptographically random, single-use 30-second WebSocket ticket."""
+    now = time.monotonic()
+    # Prune expired tickets
+    expired = [k for k, (exp, _) in _ws_tickets.items() if exp <= now]
+    for k in expired:
+        _ws_tickets.pop(k, None)
+
+    ticket = secrets.token_urlsafe(32)
+    _ws_tickets[ticket] = (now + WS_TICKET_TTL_SECONDS, auth_context)
+    return ticket
+
+
+def consume_ws_ticket(ticket: Optional[str]) -> Optional[dict]:
+    """Validate and immediately burn a single-use WebSocket ticket."""
+    if not ticket:
+        return None
+    entry = _ws_tickets.pop(ticket.strip(), None)
+    if not entry:
+        return None
+    expires_at, auth_ctx = entry
+    if time.monotonic() > expires_at:
+        return None
+    return auth_ctx
+
+
 def get_allowed_origins() -> list[str]:
     """Build strict CORS origin allowlist from WEB_APP_URL + local dev origins."""
     raw = os.environ.get("ALLOWED_ORIGINS", "").strip()

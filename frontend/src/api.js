@@ -35,21 +35,12 @@ export function getAuthHeaders() {
   return headers;
 }
 
-export function buildWsUrl(wsPath) {
+export async function createAuthenticatedWsUrl(wsPath) {
+  const res = await apiCall("/api/auth/ws-ticket", "POST");
+  if (!res?.ticket) return null;
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   const host = window.location.host;
-  const params = new URLSearchParams();
-
-  if (window.Telegram?.WebApp?.initData) {
-    params.set("init_data", window.Telegram.WebApp.initData);
-  }
-  const token = getAuthToken();
-  if (token) {
-    params.set("token", token);
-  }
-
-  const qs = params.toString();
-  return `${proto}//${host}${wsPath}${qs ? `?${qs}` : ""}`;
+  return `${proto}//${host}${wsPath}?ticket=${encodeURIComponent(res.ticket)}`;
 }
 
 export async function apiCall(endpoint, method = "GET", body = null) {
