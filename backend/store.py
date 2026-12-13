@@ -20,12 +20,78 @@ DB_PATH = os.environ.get("REMOTEAI_DB_PATH", os.path.join(STATE_DIR, "state.db")
 LOCK_DIR = os.path.join(STATE_DIR, "locks")
 LOG_FILE = os.path.expanduser(os.environ.get("REMOTEAI_LOG_FILE", "~/bot.log"))
 
-DEFAULT_REPO = os.environ.get(
-    "DEVBOT_DEFAULT_REPO",
-    os.path.expanduser("~/codes/catch-up")
-    if os.path.isdir(os.path.expanduser("~/codes/catch-up"))
-    else os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+APP_DIR = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+WORKSPACES_ROOT = os.path.realpath(
+    os.path.expanduser(os.environ.get("REMOTEAI_WORKSPACES_ROOT", "~/codes"))
 )
+ALLOW_SELF_EDIT = os.environ.get("ALLOW_SELF_EDIT", "false").lower() == "true"
+
+
+def _is_inside_app_dir(path: str) -> bool:
+    real = os.path.realpath(os.path.expanduser(path))
+    try:
+        return os.path.commonpath([APP_DIR, real]) == APP_DIR
+    except ValueError:
+        return False
+
+
+def validate_workspace_path(repo_path: str) -> str:
+    """
+    Validate a target workspace directory and prevent accidentally mutating
+    the running IDE application directory unless ALLOW_SELF_EDIT=true.
+    """
+    real = os.path.realpath(os.path.expanduser(repo_path))
+    if not os.path.isdir(real):
+        raise ValueError(f"Directory does not exist: {real}")
+    if not ALLOW_SELF_EDIT and _is_inside_app_dir(real):
+        raise ValueError(
+            f"Refusing to mount the running IDE directory ({APP_DIR}) as an editable workspace. "
+            f"Place target projects under {WORKSPACES_ROOT} or set ALLOW_SELF_EDIT=true."
+        )
+    return real
+
+
+def discover_workspaces() -> list[dict]:
+    """List editable project directories under WORKSPACES_ROOT (excluding APP_DIR)."""
+    if not os.path.isdir(WORKSPACES_ROOT):
+        return []
+    found: list[dict] = []
+    for entry in sorted(os.listdir(WORKSPACES_ROOT)):
+        if entry.startswith("."):
+            continue
+        full = os.path.realpath(os.path.join(WORKSPACES_ROOT, entry))
+        if not os.path.isdir(full):
+            continue
+        if not ALLOW_SELF_EDIT and _is_inside_app_dir(full):
+            continue
+        found.append(
+            {
+                "name": entry,
+                "path": full,
+                "is_git_repo": os.path.isdir(os.path.join(full, ".git")),
+            }
+        )
+    return found
+
+
+def _resolve_default_repo() -> str:
+    env_repo = os.environ.get("DEVBOT_DEFAULT_REPO", "").strip()
+    if env_repo:
+        return os.path.realpath(os.path.expanduser(env_repo))
+    # Prefer existing projects inside WORKSPACES_ROOT (excluding APP_DIR)
+    discovered = discover_workspaces()
+    if discovered:
+        return discovered[0]["path"]
+    # Auto-create isolated ~/codes/sandbox so IDE never silently edits itself
+    sandbox = os.path.join(WORKSPACES_ROOT, "sandbox")
+    try:
+        os.makedirs(sandbox, exist_ok=True)
+    except OSError:
+        pass
+    return sandbox
+
+
+DEFAULT_REPO = _resolve_default_repo()
 DEFAULT_MODEL = os.environ.get("DEVBOT_DEFAULT_MODEL", "vertex_ai/gemini-2.5-flash")
 DEFAULT_HARNESS = os.environ.get("DEVBOT_DEFAULT_HARNESS", "aider")
 
@@ -227,9 +293,7 @@ class StateStore:
         model: str = DEFAULT_MODEL,
         harness: str = DEFAULT_HARNESS,
     ) -> dict:
-        repo_path = os.path.abspath(os.path.expanduser(repo))
-        if not os.path.isdir(repo_path):
-            raise ValueError(f"Directory does not exist: {repo_path}")
+        repo_path = validate_workspace_path(repo)
         now = time.time()
         with self._conn() as conn:
             conn.execute("UPDATE sessions SET is_active = 0")

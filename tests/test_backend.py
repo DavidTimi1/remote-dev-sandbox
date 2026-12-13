@@ -19,8 +19,10 @@ from backend.security import (
     verify_telegram_init_data,
     mask_secrets,
     check_shell_safety,
+    create_ws_ticket,
+    consume_ws_ticket,
 )
-from backend.store import StateStore
+from backend.store import StateStore, validate_workspace_path, APP_DIR
 from harnesses.aider_harness import parse_aider_usage
 from backend.presenter import (
     build_presentation_plan,
@@ -95,6 +97,20 @@ class TestRemoteAIBackend(unittest.TestCase):
 
         self.assertIsNotNone(check_shell_safety("rm -rf /"))
         self.assertIsNone(check_shell_safety("git status"))
+
+    def test_ws_ticket_single_use_and_workspace_self_edit_guard(self):
+        ticket = create_ws_ticket({"type": "bearer"})
+        # First consumption succeeds
+        ctx = consume_ws_ticket(ticket)
+        self.assertIsNotNone(ctx)
+        self.assertEqual(ctx["type"], "bearer")
+        # Replay consumption fails immediately
+        self.assertIsNone(consume_ws_ticket(ticket))
+        self.assertIsNone(consume_ws_ticket("nonexistent"))
+
+        # Self-edit guard blocks mounting the running IDE's own APP_DIR
+        with self.assertRaises(ValueError):
+            validate_workspace_path(APP_DIR)
 
     def test_state_store_sessions_and_usage_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:

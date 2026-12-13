@@ -31,8 +31,10 @@ from backend.security import (
     verify_auth_token,
     verify_telegram_init_data,
     get_allowed_origins,
+    create_ws_ticket,
+    consume_ws_ticket,
 )
-from backend.store import store
+from backend.store import store, discover_workspaces, WORKSPACES_ROOT, APP_DIR
 from backend.files import (
     get_git_status_map,
     get_file_tree as build_file_tree,
@@ -141,6 +143,12 @@ async def login(payload: dict = Body(...)):
     if verify_auth_token(candidate):
         return {"status": "authenticated", "token": candidate}
     raise HTTPException(status_code=401, detail="Invalid DevBot access token")
+
+
+@app.post("/api/auth/ws-ticket")
+async def issue_ws_ticket(auth: dict = Depends(require_auth)):
+    """Mint a single-use 30-second ticket for WebSocket upgrades (avoids token in URL)."""
+    return {"ticket": create_ws_ticket(auth), "expires_in": 30}
 
 
 # ----------------- Protected Status & Observability Endpoints -----------------
@@ -344,10 +352,11 @@ async def run_aider(payload: dict = Body(...), auth: dict = Depends(require_auth
 @app.get("/api/diff")
 async def get_diff(
     file: Optional[str] = Query(None),
+    scope: str = Query("working", description="working (uncommitted) or commit (HEAD~1..HEAD)"),
     auth: dict = Depends(require_auth),
 ):
     cur = store.get_session()
-    diff_info = await devbot.get_git_diff_numstat(cur["repo"])
+    diff_info = await devbot.get_git_diff_numstat(cur["repo"], scope=scope)
     if file:
         # Also return original HEAD content & current content for Monaco DiffEditor
         code_orig, orig_content = await devbot.run_git_cmd(
@@ -371,6 +380,16 @@ async def revert_change(auth: dict = Depends(require_auth)):
     res = await devbot.rollback_last_change(active_session)
     await event_bus.broadcast("files_changed", {"session": active_session})
     return res
+
+
+@app.get("/api/workspaces")
+async def list_workspaces(auth: dict = Depends(require_auth)):
+    """Discover editable target repositories inside REMOTEAI_WORKSPACES_ROOT (~/codes)."""
+    return {
+        "root": WORKSPACES_ROOT,
+        "app_dir": APP_DIR,
+        "workspaces": discover_workspaces(),
+    }
 
 
 @app.get("/api/sessions")
@@ -436,10 +455,9 @@ async def view_logs(action: str = Query("tail"), auth: dict = Depends(require_au
 @app.websocket("/ws/events")
 async def ws_events(
     ws: WebSocket,
-    token: Optional[str] = Query(None),
-    init_data: Optional[str] = Query(None),
+    ticket: Optional[str] = Query(None),
 ):
-    if not _authenticate_credentials(token=token, init_data=init_data):
+    if not consume_ws_ticket(ticket):
         await ws.close(code=4401)
         return
     await event_bus.connect(ws)
@@ -456,10 +474,9 @@ async def ws_events(
 @app.websocket("/ws/pty")
 async def ws_pty(
     ws: WebSocket,
-    token: Optional[str] = Query(None),
-    init_data: Optional[str] = Query(None),
+    ticket: Optional[str] = Query(None),
 ):
-    if not _authenticate_credentials(token=token, init_data=init_data):
+    if not consume_ws_ticket(ticket):
         await ws.close(code=4401)
         return
     cur = store.get_session()
