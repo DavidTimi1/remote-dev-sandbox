@@ -130,13 +130,37 @@ async def get_git_info(repo_path: str) -> dict:
     }
 
 
-async def get_git_diff_numstat(repo_path: str, base_sha: str = "HEAD~1") -> dict:
-    """Parse git diff --numstat into structured list of affected files and line counts."""
-    code, out = await run_git_cmd(["diff", "--numstat", base_sha, "HEAD"], repo_path)
-    if code != 0 or not out:
+async def get_git_diff_numstat(
+    repo_path: str,
+    base_sha: Optional[str] = None,
+    scope: str = "working",
+) -> dict:
+    """
+    Return structured changed files (+added/-deleted) and unified diff patch.
+    - scope="working" (default for IDE Source Control / Git Diff): live uncommitted
+      changes against HEAD + untracked files.
+    - scope="commit" (or explicit base_sha): diff between base_sha and HEAD
+      (used after Aider auto-commits).
+    """
+    use_commit_diff = scope == "commit" or bool(base_sha)
+    if use_commit_diff:
+        ref = base_sha or "HEAD~1"
+        code, out = await run_git_cmd(["diff", "--numstat", ref, "HEAD"], repo_path)
+        code_patch, patch = await run_git_cmd(["diff", "-U3", ref, "HEAD"], repo_path)
+        if code != 0 or not out:
+            code, out = await run_git_cmd(["diff", "--numstat", "HEAD"], repo_path)
+        if code_patch != 0 or not patch:
+            _, patch = await run_git_cmd(["diff", "-U3", "HEAD"], repo_path)
+    else:
         code, out = await run_git_cmd(["diff", "--numstat", "HEAD"], repo_path)
+        _, patch = await run_git_cmd(["diff", "-U3", "HEAD"], repo_path)
+        if code != 0:
+            # Repo may have no commits yet
+            _, out = await run_git_cmd(["diff", "--numstat"], repo_path)
+            _, patch = await run_git_cmd(["diff", "-U3"], repo_path)
 
     files = []
+    seen_paths: set[str] = set()
     total_added = 0
     total_deleted = 0
 
@@ -151,17 +175,50 @@ async def get_git_diff_numstat(repo_path: str, base_sha: str = "HEAD~1") -> dict
                 deleted = int(deleted_str) if deleted_str.isdigit() else 0
                 total_added += added
                 total_deleted += deleted
-                files.append({"file": path, "added": added, "deleted": deleted})
+                seen_paths.add(path)
+                files.append({"file": path, "added": added, "deleted": deleted, "status": "M"})
 
-    code_patch, patch = await run_git_cmd(["diff", "-U2", base_sha, "HEAD"], repo_path)
-    if code_patch != 0 or not patch:
-        _, patch = await run_git_cmd(["diff", "-U2"], repo_path)
+    # Include untracked new files in working-tree scope
+    if not use_commit_diff:
+        u_code, u_out = await run_git_cmd(
+            ["ls-files", "--others", "--exclude-standard"], repo_path
+        )
+        if u_code == 0 and u_out:
+            untracked_patches = []
+            for rel_path in u_out.splitlines():
+                rel_path = rel_path.strip()
+                if not rel_path or rel_path in seen_paths:
+                    continue
+                if "__pycache__" in rel_path or rel_path.endswith(".pyc"):
+                    continue
+                abs_p = os.path.join(repo_path, rel_path)
+                line_count = 0
+                preview_lines = []
+                try:
+                    with open(abs_p, "r", encoding="utf-8", errors="replace") as f:
+                        file_lines = f.readlines()
+                    line_count = len(file_lines)
+                    preview_lines = file_lines[:40]
+                except OSError:
+                    pass
+                total_added += line_count
+                files.append(
+                    {"file": rel_path, "added": line_count, "deleted": 0, "status": "U"}
+                )
+                if preview_lines:
+                    body = "".join(f"+{ln}" for ln in preview_lines)
+                    untracked_patches.append(
+                        f"diff --git a/{rel_path} b/{rel_path}\nnew file\n--- /dev/null\n+++ b/{rel_path}\n@@ -0,0 +1,{line_count} @@\n{body}"
+                    )
+            if untracked_patches:
+                patch = (patch + "\n" if patch else "") + "\n".join(untracked_patches)
 
     return {
+        "scope": "commit" if use_commit_diff else "working",
         "files": files,
         "total_added": total_added,
         "total_deleted": total_deleted,
-        "patch": patch[:8000] if patch else "",
+        "patch": patch[:12000] if patch else "",
     }
 
 
