@@ -37,6 +37,7 @@ from backend.security import (
 from backend.store import store, discover_workspaces, WORKSPACES_ROOT, APP_DIR
 from backend.files import (
     get_git_status_map,
+    get_git_ignored_paths,
     get_file_tree as build_file_tree,
     read_repo_file,
     save_repo_file,
@@ -190,8 +191,13 @@ async def get_usage(
 async def get_file_tree(auth: dict = Depends(require_auth)):
     cur = store.get_session()
     git_map = await get_git_status_map(cur["repo"])
-    tree = build_file_tree(cur["repo"], git_status=git_map)
-    return {"files": tree, "repo": cur["repo"], "git_status": git_map}
+    raw_tree = build_file_tree(cur["repo"], git_status=git_map)
+    ignored = await get_git_ignored_paths(cur["repo"], [f["path"] for f in raw_tree])
+    if ignored:
+        for f in raw_tree:
+            if f["path"] in ignored:
+                f["ignored"] = True
+    return {"files": raw_tree, "repo": cur["repo"], "git_status": git_map}
 
 
 # Return 304 with empty body when client ETag matches to save mobile bandwidth

@@ -12,18 +12,33 @@ from typing import Optional
 from backend.security import resolve_safe_path
 from backend.store import store
 
-IGNORE_DIRS = {
-    ".git",
-    "node_modules",
-    "__pycache__",
-    ".next",
-    ".venv",
-    "venv",
-    "dist",
-    "build",
-    ".pytest_cache",
-    ".mypy_cache",
-}
+# Only skip massive/internal dirs during os.walk; ignore flags come from the repo's .gitignore
+HARD_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__"}
+
+
+async def get_git_ignored_paths(repo_path: str, rel_paths: list[str]) -> set[str]:
+    """Ask git itself (`git check-ignore --stdin`) which paths match .gitignore."""
+    if not rel_paths:
+        return set()
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "git",
+            "check-ignore",
+            "--stdin",
+            cwd=repo_path,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        payload = ("\n".join(rel_paths) + "\n").encode("utf-8")
+        stdout, _ = await asyncio.wait_for(proc.communicate(input=payload), timeout=5.0)
+        return {
+            line.strip().replace("\\", "/")
+            for line in stdout.decode("utf-8", errors="replace").splitlines()
+            if line.strip()
+        }
+    except Exception:
+        return set()
 
 
 async def get_git_status_map(repo_path: str) -> dict[str, str]:
@@ -64,31 +79,30 @@ async def get_git_status_map(repo_path: str) -> dict[str, str]:
         return {}
 
 
-def get_file_tree(repo_path: str, git_status: Optional[dict[str, str]] = None) -> list[dict]:
+def get_file_tree(
+    repo_path: str,
+    git_status: Optional[dict[str, str]] = None,
+    ignored_paths: Optional[set[str]] = None,
+) -> list[dict]:
     """Return flat sorted file metadata list (used to build hierarchical trees in UI)."""
     target_dir = os.path.realpath(os.path.expanduser(repo_path))
     if not os.path.exists(target_dir):
         return []
 
     git_map = git_status or {}
+    ignored_set = ignored_paths or set()
     result: list[dict] = []
 
     for root, dirs, files in os.walk(target_dir):
-        dirs[:] = sorted(
-            d for d in dirs if d not in IGNORE_DIRS and not d.startswith(".")
-        )
+        dirs[:] = sorted(d for d in dirs if d not in HARD_SKIP_DIRS)
         rel_root = os.path.relpath(root, target_dir)
         if rel_root == ".":
             rel_root = ""
 
         for file_name in sorted(files):
-            if file_name.startswith(".") and file_name not in (
-                ".env.example",
-                ".gitignore",
-                ".dockerignore",
-            ):
-                continue
-            rel_path = os.path.join(rel_root, file_name) if rel_root else file_name
+            rel_path = (
+                os.path.join(rel_root, file_name) if rel_root else file_name
+            ).replace("\\", "/")
             abs_path = os.path.join(root, file_name)
             try:
                 st = os.stat(abs_path)
@@ -98,13 +112,15 @@ def get_file_tree(repo_path: str, git_status: Optional[dict[str, str]] = None) -
                 size = 0
                 mtime = 0.0
             entry = {
-                "path": rel_path.replace("\\", "/"),
+                "path": rel_path,
                 "name": file_name,
                 "size": size,
                 "mtime": mtime,
             }
-            if entry["path"] in git_map:
-                entry["git_status"] = git_map[entry["path"]]
+            if rel_path in git_map:
+                entry["git_status"] = git_map[rel_path]
+            if rel_path in ignored_set:
+                entry["ignored"] = True
             result.append(entry)
 
     result.sort(key=lambda x: x["path"])
@@ -221,7 +237,7 @@ async def search_repo_files(
             cmd.append("--fixed-strings")
         if not case_sensitive:
             cmd.append("--ignore-case")
-        for ig in IGNORE_DIRS:
+        for ig in HARD_SKIP_DIRS:
             cmd.extend(["--glob", f"!{ig}/**"])
         cmd.extend([query, "."])
 
@@ -262,7 +278,7 @@ async def search_repo_files(
         return []
 
     for root, dirs, files in os.walk(target_dir):
-        dirs[:] = [d for d in dirs if d not in IGNORE_DIRS and not d.startswith(".")]
+        dirs[:] = [d for d in dirs if d not in HARD_SKIP_DIRS and not d.startswith(".")]
         for fname in files:
             if fname.startswith("."):
                 continue

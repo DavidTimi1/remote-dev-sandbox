@@ -15,7 +15,8 @@ function TreeNode({
   onOpenFile,
 }) {
   const isFolder = node.type === 'folder';
-  const isOpen = Boolean(expanded[node.path]);
+  const isOpen =
+    node.path in expanded ? Boolean(expanded[node.path]) : !node.ignored && depth < 1;
   const isActive = !isFolder && activePath === node.path;
   const paddingLeft = 8 + depth * 12;
 
@@ -23,9 +24,11 @@ function TreeNode({
     return (
       <div>
         <div
-          onClick={() => onToggleFolder(node.path)}
+          onClick={() => onToggleFolder(node.path, !isOpen)}
           style={{ paddingLeft }}
-          className="h-[22px] pr-2 flex items-center gap-1 cursor-pointer hover:bg-[var(--vscode-bg-hover)] text-[13px] select-none relative group"
+          className={`h-[22px] pr-2 flex items-center gap-1 cursor-pointer hover:bg-[var(--vscode-bg-hover)] text-[13px] select-none relative group ${
+            node.ignored ? 'opacity-55' : ''
+          }`}
         >
           {/* Vertical indent guide */}
           {depth > 0 && (
@@ -74,6 +77,8 @@ function TreeNode({
       onClick={() => onOpenFile(node.path)}
       style={{ paddingLeft: paddingLeft + 14 }}
       className={`h-[22px] pr-2 flex items-center justify-between gap-1.5 cursor-pointer text-[13px] select-none relative ${
+        node.ignored ? 'opacity-55' : ''
+      } ${
         isActive
           ? 'bg-[var(--vscode-bg-selection)] text-white outline outline-1 -outline-offset-1 outline-[var(--vscode-focus-border)]'
           : 'hover:bg-[var(--vscode-bg-hover)]'
@@ -115,16 +120,26 @@ export default function FileTree({
   onCreateFile,
 }) {
   const tree = useMemo(() => buildHierarchicalTree(fileTree), [fileTree]);
-  const [expanded, setExpanded] = useState({ frontend: true, backend: true, src: true });
+  const [expanded, setExpanded] = useState({});
   const [creating, setCreating] = useState(false);
   const [newPath, setNewPath] = useState('');
 
-  function toggleFolder(folderPath) {
-    setExpanded((prev) => ({ ...prev, [folderPath]: !prev[folderPath] }));
+  function toggleFolder(folderPath, nextOpen) {
+    setExpanded((prev) => ({ ...prev, [folderPath]: nextOpen }));
   }
 
   function collapseAll() {
-    setExpanded({});
+    const collapsed = {};
+    const walk = (nodes) => {
+      for (const n of nodes) {
+        if (n.type === 'folder') {
+          collapsed[n.path] = false;
+          walk(n.children);
+        }
+      }
+    };
+    walk(tree);
+    setExpanded(collapsed);
   }
 
   async function submitNewFile(e) {

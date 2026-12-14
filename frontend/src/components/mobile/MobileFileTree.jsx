@@ -5,22 +5,9 @@ import {
   getGitStatusColor,
 } from '../../utils/treeBuilder';
 
-const COLLAPSED_BY_DEFAULT_DIRS = new Set([
-  'node_modules',
-  'dist',
-  'build',
-  '.venv',
-  'venv',
-  '__pycache__',
-  '.next',
-  'coverage',
-  '.git',
-]);
-
-// Smart mobile default: expand top 2 levels unless folder is noisy/git-ignored
+// Collapse .gitignore-matched folders and anything nested > 2 levels deep by default
 function isDefaultExpanded(node, depth) {
-  if (depth >= 2) return false;
-  if (COLLAPSED_BY_DEFAULT_DIRS.has(node.name) || node.name.startsWith('.')) return false;
+  if (depth >= 2 || node.ignored) return false;
   return true;
 }
 
@@ -36,7 +23,9 @@ function MobileTreeNode({ node, depth, toggleMap, onToggle, onOpenFile }) {
         <div
           onClick={() => onToggle(node.path, !isOpen)}
           style={{ paddingLeft }}
-          className="h-[30px] pr-3 flex items-center gap-1.5 cursor-pointer hover:bg-[var(--vscode-bg-hover)] text-[12.5px] select-none relative"
+          className={`h-[30px] pr-3 flex items-center gap-1.5 cursor-pointer hover:bg-[var(--vscode-bg-hover)] text-[12.5px] select-none relative ${
+            node.ignored ? 'opacity-55' : ''
+          }`}
         >
           {depth > 0 && (
             <span
@@ -80,7 +69,9 @@ function MobileTreeNode({ node, depth, toggleMap, onToggle, onOpenFile }) {
     <div
       onClick={() => onOpenFile(node.path)}
       style={{ paddingLeft: paddingLeft + 14 }}
-      className="h-[30px] pr-3 flex items-center justify-between gap-2 cursor-pointer hover:bg-[var(--vscode-bg-hover)] text-[12.5px] select-none relative"
+      className={`h-[30px] pr-3 flex items-center justify-between gap-2 cursor-pointer hover:bg-[var(--vscode-bg-hover)] text-[12.5px] select-none relative ${
+        node.ignored ? 'opacity-55' : ''
+      }`}
     >
       {depth > 0 && (
         <span

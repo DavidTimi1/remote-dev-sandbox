@@ -26,6 +26,7 @@ export function buildHierarchicalTree(files = []) {
                 type: 'file',
                 size: file.size || 0,
                 gitStatus: file.git_status || null,
+                ignored: Boolean(file.ignored),
               }
             : {
                 name: part,
@@ -52,11 +53,13 @@ export function buildHierarchicalTree(files = []) {
       if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
+    const isIgnored = children.length > 0 && children.every((c) => c.ignored);
     return {
       name: node.name,
       path: node.path,
       type: 'folder',
       hasModifiedDescendant: Boolean(node.hasModifiedDescendant),
+      ignored: isIgnored,
       children,
     };
   }
