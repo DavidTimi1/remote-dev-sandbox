@@ -35,6 +35,7 @@ def _parse_scaled_int(val: str, suffix: Optional[str]) -> int:
     return int(round(num))
 
 
+# Parse only real token/cost lines emitted by Aider; return None rather than faking numbers
 def parse_aider_usage(output: str) -> tuple[Optional[int], Optional[int], Optional[float]]:
     """
     Extract real token & cost numbers emitted by Aider.

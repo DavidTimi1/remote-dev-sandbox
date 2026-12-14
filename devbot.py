@@ -130,6 +130,7 @@ async def get_git_info(repo_path: str) -> dict:
     }
 
 
+# Default to working-tree diff (+untracked); only diff base_sha..HEAD after Aider auto-commits
 async def get_git_diff_numstat(
     repo_path: str,
     base_sha: Optional[str] = None,
@@ -259,6 +260,7 @@ async def rollback_last_change(session_name: Optional[str] = None) -> dict:
 
 
 # ----------------- Shell & Pluggable Harness Execution -----------------
+# Keep ANSI codes for web terminal; strip only when formatting for Telegram Markdown
 async def execute_shell_cmd(
     cmd: str,
     session_name: Optional[str] = None,

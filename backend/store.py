@@ -35,6 +35,7 @@ def _is_inside_app_dir(path: str) -> bool:
         return False
 
 
+# Guard against accidentally mutating or resetting the running IDE's own APP_DIR
 def validate_workspace_path(repo_path: str) -> str:
     """
     Validate a target workspace directory and prevent accidentally mutating
@@ -74,6 +75,7 @@ def discover_workspaces() -> list[dict]:
     return found
 
 
+# Auto-fallback to ~/codes/sandbox so first boot never edits the IDE itself
 def _resolve_default_repo() -> str:
     env_repo = os.environ.get("DEVBOT_DEFAULT_REPO", "").strip()
     if env_repo:
@@ -138,6 +140,7 @@ class StateStore:
         os.makedirs(LOCK_DIR, exist_ok=True)
         self._init_schema()
 
+    # WAL + busy_timeout lets devbot.py and devbot_server.py share state.db without lock errors
     @contextmanager
     def _conn(self):
         conn = sqlite3.connect(self.db_path, timeout=15.0)
@@ -524,6 +527,7 @@ class StateStore:
 store = StateStore()
 
 
+# OS-level flock (not asyncio.Lock) because bot and web server run as separate processes
 @asynccontextmanager
 async def repo_lock(repo_path: str):
     """

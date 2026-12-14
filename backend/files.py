@@ -111,6 +111,7 @@ def get_file_tree(repo_path: str, git_status: Optional[dict[str, str]] = None) -
     return result
 
 
+# Cheap mtime+size ETag so mobile clients hit 304 Not Modified instead of re-downloading files
 def compute_file_etag(abs_path: str) -> str:
     st = os.stat(abs_path)
     raw = f"{st.st_mtime_ns}:{st.st_size}".encode("utf-8")

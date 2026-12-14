@@ -123,6 +123,7 @@ async def _try_gemini_summary(
     return None
 
 
+# Adapt Telegram format to intent (Q&A vs bugfix vs UI) and keep tokenomics out of normal replies
 async def build_presentation_plan(
     prompt: str,
     raw_output: str,

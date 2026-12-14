@@ -62,6 +62,7 @@ def _set_pty_winsize(fd: int, rows: int, cols: int):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, winsize)
 
 
+# openpty + setsid gives xterm.js a real interactive shell (Ctrl+C, colors, resize)
 async def run_pty_websocket(ws: WebSocket, cwd: str):
     """
     Spawn a real bash/sh login shell inside a Linux PTY and bridge stdin/stdout/resize

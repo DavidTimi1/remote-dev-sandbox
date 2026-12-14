@@ -194,6 +194,7 @@ async def get_file_tree(auth: dict = Depends(require_auth)):
     return {"files": tree, "repo": cur["repo"], "git_status": git_map}
 
 
+# Return 304 with empty body when client ETag matches to save mobile bandwidth
 @app.get("/api/files/read")
 async def read_file(
     request: Request,
@@ -492,6 +493,7 @@ WEB_DIR = FRONTEND_DIST if os.path.isdir(FRONTEND_DIST) else LEGACY_WEB_DIR
 os.makedirs(WEB_DIR, exist_ok=True)
 
 
+# Serve SPA index.html on /desktop and /mobile so direct URL refreshes don't 404
 @app.get("/")
 @app.get("/desktop")
 @app.get("/mobile")

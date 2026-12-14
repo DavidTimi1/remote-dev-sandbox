@@ -109,6 +109,7 @@ def mask_secrets(text: str, extra_secrets: Optional[list[str]] = None) -> str:
     return text
 
 
+# realpath (not abspath) so symlinks inside a repo can't escape the workspace boundary
 def resolve_safe_path(rel_path: str, base_repo: str) -> str:
     """
     Enforce strict path traversal & symlink escape prevention using os.path.realpath
@@ -142,6 +143,7 @@ def check_shell_safety(cmd: str) -> Optional[str]:
     return None
 
 
+# Reject stale auth_date so a leaked Telegram initData payload can't be replayed later
 def verify_telegram_init_data(
     init_data: str,
     bot_token: Optional[str] = None,
@@ -212,6 +214,7 @@ def verify_telegram_init_data(
         return {"valid": False, "error": str(e)}
 
 
+# Constant-time compare prevents timing attacks against DEVBOT_AUTH_TOKEN
 def verify_auth_token(token: str) -> bool:
     """Validate Bearer / access token using constant-time comparison."""
     if not token:
@@ -225,6 +228,7 @@ _ws_tickets: dict[str, tuple[float, dict]] = {}
 WS_TICKET_TTL_SECONDS = 30.0
 
 
+# Single-use 30s ticket keeps DEVBOT_AUTH_TOKEN out of WS URLs and proxy logs
 def create_ws_ticket(auth_context: dict) -> str:
     """Mint a cryptographically random, single-use 30-second WebSocket ticket."""
     now = time.monotonic()
